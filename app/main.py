@@ -322,7 +322,9 @@ async def telegram_webhook(request: Request):
                 "✅ تم إرسال إشعار الاختبار إلى المحادثات المسجلة."
                 if test_sent else f"❌ تعذر إرسال إشعار الاختبار: {test_note}"
             )
-        elif command == "/results":\n            reply = weekly_results(_db)\n        elif command == "/trades":
+        elif command == "/results":
+            reply = weekly_results(_db)
+        elif command == "/trades":
             reply = active_trades_report()
         elif command == "/backtest":
             try:
