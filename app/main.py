@@ -742,6 +742,20 @@ def run_engine_once():
             raw_signal = scalp_signal
             snapshot["setup"] = "SCALP_5M"
             snapshot["scalp_quality"] = scalp_signal.get("quality_score")
+    # Add closed-candle pattern evidence without changing signal eligibility.
+    if raw_signal:
+        try:
+            patterns = scan_patterns(candles)
+            bullish = ("Bullish", "Hammer-like", "Lower liquidity", "resistance breakout")
+            bearish = ("Bearish", "Shooting-star-like", "Upper liquidity", "support breakdown")
+            side = str(raw_signal.get("side", "")).upper()
+            evidence = [p for p in patterns if
+                        (side == "BUY" and p.startswith(bullish)) or
+                        (side == "SELL" and p.startswith(bearish))]
+            if evidence:
+                raw_signal["reason"] = str(raw_signal.get("reason", "")) + " | نماذج داعمة: " + "، ".join(evidence)
+        except (ValueError, TypeError, KeyError, IndexError) as exc:
+            print(f"PATTERN_SCAN_WARNING {type(exc).__name__}", flush=True)
     if snapshot["candle_at"] != previous_candle:
         print(
             "MARKET_ENGINE_OK "
