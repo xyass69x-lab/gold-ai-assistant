@@ -90,3 +90,49 @@ def scan_patterns(bars):
     except (KeyError,ValueError,TypeError,IndexError):
         pass
     return list(dict.fromkeys(out))
+
+_candle_scan = scan_patterns
+def scan_patterns(bars):
+    out = _candle_scan(bars)
+    try:
+        b = bars[-81:-1]
+        if len(b) < 40:
+            return out
+        h = [float(x["high"]) for x in b]
+        l = [float(x["low"]) for x in b]
+        scale = sum(h[i]-l[i] for i in range(len(b))) / len(b)
+        if scale <= 0:
+            return out
+        tol = scale * 1.5
+        peaks = [i for i in range(2,len(b)-2) if h[i] == max(h[i-2:i+3])]
+        lows = [i for i in range(2,len(b)-2) if l[i] == min(l[i-2:i+3])]
+        def near(a,c): return abs(a-c) <= tol
+        if len(peaks)>=3:
+            a,m,c=peaks[-3:]
+            if h[m]>max(h[a],h[c])+tol and near(h[a],h[c]):
+                out.append("Bearish Head and Shoulders")
+        if len(lows)>=3:
+            a,m,c=lows[-3:]
+            if l[m]<min(l[a],l[c])-tol and near(l[a],l[c]):
+                out.append("Bullish Inverse Head and Shoulders")
+        if len(peaks)>=2 and near(h[peaks[-1]],h[peaks[-2]]):
+            out.append("Bearish Double Top")
+        if len(lows)>=2 and near(l[lows[-1]],l[lows[-2]]):
+            out.append("Bullish Double Bottom")
+        if len(peaks)>=2 and len(lows)>=2:
+            p,q=h[peaks[-2]],h[peaks[-1]]
+            u,v=l[lows[-2]],l[lows[-1]]
+            if near(p,q) and v>u+tol:
+                out.append("Bullish Ascending Triangle")
+            if near(u,v) and q<p-tol:
+                out.append("Bearish Descending Triangle")
+            if q<p-tol and v>u+tol:
+                out.append("Symmetrical Triangle")
+            if q>p+tol and v>u+tol:
+                out.append("Rising Channel")
+            if q<p-tol and v<u-tol:
+                out.append("Falling Channel")
+        # Geometric candidates only; confirmation requires subsequent breakout.
+    except (ValueError,TypeError,KeyError,IndexError):
+        pass
+    return list(dict.fromkeys(out))
