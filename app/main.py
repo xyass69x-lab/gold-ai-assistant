@@ -21,6 +21,8 @@ from app.strategy_mtf import analyze_mtf
 from app.scalp_strategy import analyze_scalp
 from app.structure_strategy import analyze_structure
 from app.trade_tracker import evaluate_trade_candle
+from app.pattern_results import scan_patterns, weekly_results
+
 
 load_dotenv()
 
@@ -297,7 +299,7 @@ async def telegram_webhook(request: Request):
                 "الأوامر المتاحة: /status و /trades و /backtest و /help"
             )
         elif command == "/help":
-            reply = "هذا البوت يرسل إشعارات تحليل الذهب فقط، ولا ينفذ صفقات. الأوامر: /status للحالة، /trades للصفقات النشطة، /backtest للاختبار التاريخي، /testalert لاختبار التنبيه."
+            reply = "هذا البوت يرسل إشعارات تحليل الذهب فقط، ولا ينفذ صفقات. الأوامر: /results لنتائج الأسبوع، /status للحالة، /trades للصفقات النشطة، /backtest للاختبار التاريخي، /testalert لاختبار التنبيه."
         elif command == "/status":
             state = ENGINE_STATE.get("status", "unknown")
             detail = ENGINE_STATE.get("message", "")
@@ -320,7 +322,7 @@ async def telegram_webhook(request: Request):
                 "✅ تم إرسال إشعار الاختبار إلى المحادثات المسجلة."
                 if test_sent else f"❌ تعذر إرسال إشعار الاختبار: {test_note}"
             )
-        elif command == "/trades":
+        elif command == "/results":\n            reply = weekly_results(_db)\n        elif command == "/trades":
             reply = active_trades_report()
         elif command == "/backtest":
             try:
