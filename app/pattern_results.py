@@ -136,3 +136,49 @@ def scan_patterns(bars):
     except (ValueError,TypeError,KeyError,IndexError):
         pass
     return list(dict.fromkeys(out))
+
+_classic_scan = scan_patterns
+def scan_patterns(bars):
+    out = _classic_scan(bars)
+    try:
+        b = bars[-81:-1]
+        if len(b) < 30:
+            return out
+        h = [float(x["high"]) for x in b]
+        l = [float(x["low"]) for x in b]
+        c = float(b[-1]["close"])
+        n = len(b)
+        def slope(v):
+            return (v[-1]-v[0]) / max(1,len(v)-1)
+        hi,lo = h[-20:],l[-20:]
+        hs,ls = slope(hi),slope(lo)
+        width = max(hi)-min(lo)
+        if width <= 0:
+            return out
+        tol = width * 0.08
+        if max(hi)-min(hi)<tol and max(lo)-min(lo)<tol:
+            out.append("Rectangle Range")
+        if hs>0 and ls>0 and abs(hs-ls)*20<tol:
+            out.append("Rising Channel")
+        if hs<0 and ls<0 and abs(hs-ls)*20<tol:
+            out.append("Falling Channel")
+        # Flag and pennant candidates require a preceding impulse.
+        impulse = float(b[-21]["close"])-float(b[-30]["close"])
+        if abs(impulse)>width:
+            if impulse>0 and hs<0 and ls<0:
+                out.append("Bullish Flag")
+            if impulse<0 and hs>0 and ls>0:
+                out.append("Bearish Flag")
+            if hs<0 and ls>0:
+                out.append("Bullish Pennant" if impulse>0 else "Bearish Pennant")
+        # Rounded formations: approximate three-point geometry.
+        mid = n//2
+        if h[mid]>h[0] and h[mid]>h[-1] and abs(h[0]-h[-1])<width*.15:
+            out.append("Bearish Rounded Top")
+        if l[mid]<l[0] and l[mid]<l[-1] and abs(l[0]-l[-1])<width*.15:
+            out.append("Bullish Rounded Bottom")
+        if c>max(hi[:-1]): out.append("Bullish Range Breakout")
+        if c<min(lo[:-1]): out.append("Bearish Range Breakdown")
+    except (KeyError,ValueError,TypeError,IndexError):
+        pass
+    return list(dict.fromkeys(out))
