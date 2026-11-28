@@ -746,8 +746,8 @@ def run_engine_once():
     if raw_signal:
         try:
             patterns = scan_patterns(candles)
-            bullish = ("Bullish", "Hammer-like", "Lower liquidity", "resistance breakout")
-            bearish = ("Bearish", "Shooting-star-like", "Upper liquidity", "support breakdown")
+            bullish = ("Bullish", "Hammer-like", "Lower liquidity", "resistance breakout", "Falling Channel")
+            bearish = ("Bearish", "Shooting-star-like", "Upper liquidity", "support breakdown", "Rising Channel")
             side = str(raw_signal.get("side", "")).upper()
             evidence = [p for p in patterns if
                         (side == "BUY" and p.startswith(bullish)) or
