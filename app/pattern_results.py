@@ -59,3 +59,34 @@ def weekly_results(db):
             f"الصافي النظري: {total:+.2f}R\n"
             "حسب إدارة 50% عند TP1 والباقي عند TP2، دون السبريد والانزلاق. "
             "الصفقات المفتوحة لا تدخل في الصافي.")
+
+_base_scan = scan_patterns
+def scan_patterns(bars):
+    out = _base_scan(bars)
+    if len(bars) < 8:
+        return out
+    try:
+        b = bars[-4:-1]  # three closed candles
+        v = [{k: float(x[k]) for k in ("open","close","high","low")} for x in b]
+        a,m,c = v
+        def body(x): return abs(x["close"]-x["open"])
+        def bull(x): return x["close"]>x["open"]
+        def inside(x,y):
+            return min(x["open"],x["close"])>=min(y["open"],y["close"]) and max(x["open"],x["close"])<=max(y["open"],y["close"])
+        if body(m)<=body(a)*0.5 and inside(m,a):
+            if not bull(a) and bull(m): out.append("Bullish Harami")
+            if bull(a) and not bull(m): out.append("Bearish Harami")
+        if abs(a["high"]-m["high"])<=max(a["high"]-a["low"],m["high"]-m["low"])*0.05 and bull(a) and not bull(m): out.append("Bearish Tweezer Top")
+        if abs(a["low"]-m["low"])<=max(a["high"]-a["low"],m["high"]-m["low"])*0.05 and not bull(a) and bull(m): out.append("Bullish Tweezer Bottom")
+        mid=(a["open"]+a["close"])/2
+        if not bull(a) and bull(m) and m["close"]>mid and m["close"]<a["open"]: out.append("Bullish Piercing Line")
+        if bull(a) and not bull(m) and m["close"]<mid and m["close"]>a["open"]: out.append("Bearish Dark Cloud")
+        if body(m)<=body(a)*0.4 and body(c)>=body(a)*0.6:
+            if not bull(a) and bull(c) and c["close"]>mid: out.append("Bullish Morning Star")
+            if bull(a) and not bull(c) and c["close"]<mid: out.append("Bearish Evening Star")
+        if all(bull(x) for x in v) and a["close"]<m["close"]<c["close"]: out.append("Bullish Three Soldiers")
+        if all(not bull(x) for x in v) and a["close"]>m["close"]>c["close"]: out.append("Bearish Three Crows")
+        if m["high"]<=a["high"] and m["low"]>=a["low"]: out.append("Inside Bar")
+    except (KeyError,ValueError,TypeError,IndexError):
+        pass
+    return list(dict.fromkeys(out))
