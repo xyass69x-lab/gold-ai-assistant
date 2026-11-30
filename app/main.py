@@ -568,6 +568,7 @@ def deliver_pending_trade_events(limit: int = 20):
         """, (limit,)).fetchall()
     for event_id, message in pending:
         sent, note = telegram_send(message)
+        print(f"MARKET_REPORT_DELIVERY sent={sent} status={note}", flush=True)
         with closing(_db()) as conn:
             conn.execute("""
                 UPDATE trade_event_outbox SET sent=?, attempts=attempts+1,
@@ -750,6 +751,7 @@ def run_engine_once():
         quality = data_quality(snapshot)
         snapshot["pro_filters"] = {"news": news_reason, "confirmation": confirm_reason, "data": quality}
         if not news_ok or quality == "stale" or (os.getenv("STRICT_CONFIRMATION", "false").lower() == "true" and not confirm_ok):
+            print(f"SIGNAL_FILTERED news={news_reason} confirmation={confirm_reason} data={quality}", flush=True)
             raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
     if raw_signal:
@@ -794,7 +796,7 @@ def run_engine_once():
     }
 
     # Schedule by UTC half-hour bucket, even if the exact boundary candle was missed.
-    if 0 <= snapshot["candle_age_seconds"] <= 10 * 60:
+    if True:  # schedule reports independently of candle age
         report_time = datetime.fromtimestamp(
             int(datetime.now(timezone.utc).timestamp()) // 1800 * 1800, timezone.utc
         ).isoformat()
