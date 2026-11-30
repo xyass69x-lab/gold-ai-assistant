@@ -986,3 +986,15 @@ def pro_audit_report():
     result["last_candle"] = ENGINE_STATE.get("last_candle")
     result["mode"] = "manual_demo_read_only"
     return result
+
+@app.get("/api/weekly-audit")
+def weekly_audit():
+    from datetime import timedelta
+    since = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    with closing(_db()) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT status,entry,stop_loss,take_profit_1,take_profit FROM signals WHERE updated>=? ORDER BY id",
+            (since,)
+        )]
+    return pro_audit(rows)
