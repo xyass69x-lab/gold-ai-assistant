@@ -768,7 +768,8 @@ def run_engine_once():
         bias = snapshot.get("higher_timeframe_bias") or {}
         harmonic_side = harmonic_diagnostic.get("side")
         harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
-        ict_confirmed = bool(harmonic_diagnostic.get("liquidity_sweep") or harmonic_diagnostic.get("fair_value_gap"))
+        ict = harmonic_diagnostic.get("ict", {}).get(side, {})
+        ict_confirmed = bool(ict.get("liquidity_sweep") or ict.get("fair_value_gap"))
         bias_ok = bias in ({"BUY", "BULLISH", "BULL"} if side == "BUY" else {"SELL", "BEARISH", "BEAR")
         # No opposing harmonic pattern; require closed-candle ICT evidence.
         # Geometry and price location are evidence, not independent signal producers.
