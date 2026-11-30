@@ -741,14 +741,17 @@ def run_engine_once():
 
     snapshot, raw_signal = analyze_mtf(market_data, time.time())
     structure_signal = analyze_structure(market_data, time.time(), snapshot)
-    if structure_signal is not None:
-        raw_signal = structure_signal
-    if raw_signal is None:
-        scalp_signal = analyze_scalp(market_data, time.time(), snapshot)
-        if scalp_signal is not None:
-            raw_signal = scalp_signal
-            snapshot["setup"] = "SCALP_5M"
-            snapshot["scalp_quality"] = scalp_signal.get("quality_score")
+    scalp_signal = analyze_scalp(market_data, time.time(), snapshot)
+    candidates = [x for x in (raw_signal, structure_signal, scalp_signal) if x]
+    # One decision path: disagreement blocks; no strategy may override another.
+    sides = {str(x.get("side", "")).upper() for x in candidates}
+    if len(sides) > 1:
+        print("SIGNAL_FILTERED conflicting analytical directions", flush=True)
+        raw_signal = None
+    else:
+        raw_signal = candidates[0] if candidates else None
+    snapshot["unified_candidates"] = len(candidates)
+    snapshot["unified_sides"] = sorted(sides)
     # Optional strict gates; missing calendar is explicitly reported.
     from app.pro_filters import confirmation, news_guard, data_quality
     if raw_signal:
@@ -756,8 +759,28 @@ def run_engine_once():
         confirm_ok, confirm_reason = confirmation(raw_signal, market_data)
         quality = data_quality(snapshot)
         snapshot["pro_filters"] = {"news": news_reason, "confirmation": confirm_reason, "data": quality}
-        if not news_ok or quality == "stale" or (os.getenv("STRICT_CONFIRMATION", "false").lower() == "true" and not confirm_ok):
+        if not news_ok or quality == "stale" or not confirm_ok:
             print(f"SIGNAL_FILTERED news={news_reason} confirmation={confirm_reason} data={quality}", flush=True)
+            raw_signal = None
+    # Mandatory unified gate: all evidence belongs to the same candidate.
+    if raw_signal:
+        side = str(raw_signal.get("side", "")).upper()
+        bias = snapshot.get("higher_timeframe_bias") or {}
+        harmonic_side = harmonic_diagnostic.get("side")
+        harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
+        ict = harmonic_diagnostic.get("ict", {}).get(side, {})
+        ict_confirmed = bool(ict.get("liquidity_sweep") or ict.get("fair_value_gap"))
+        bias_ok = bias in ({"BUY", "BULLISH", "BULL"} if side == "BUY" else {"SELL", "BEARISH", "BEAR")
+        # No opposing harmonic pattern; require closed-candle ICT evidence.
+        # Geometry and price location are evidence, not independent signal producers.
+        levels = [float(x[k]) for x in candles[:-1][-48:] for k in ("high", "low")]
+        entry = float(raw_signal["entry"])
+        atr = float(snapshot.get("atr14") or 0)
+        tolerance = max(atr * 0.5, entry * 0.0001)
+        level_ok = bool(levels) and any(abs(entry - v) <= tolerance for v in levels)
+        gate_ok = bias_ok and ict_confirmed and level_ok and (not harmonic_confirmed or harmonic_side == side)
+        snapshot["unified_gate"] = {"bias_ok": bias_ok, "level_ok": level_ok, "ict_ok": ict_confirmed, "harmonic_ok": not harmonic_confirmed or harmonic_side == side}
+        if not gate_ok:
             raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
     if raw_signal:
