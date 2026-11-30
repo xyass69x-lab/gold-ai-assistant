@@ -741,14 +741,17 @@ def run_engine_once():
 
     snapshot, raw_signal = analyze_mtf(market_data, time.time())
     structure_signal = analyze_structure(market_data, time.time(), snapshot)
-    if structure_signal is not None:
-        raw_signal = structure_signal
-    if raw_signal is None:
-        scalp_signal = analyze_scalp(market_data, time.time(), snapshot)
-        if scalp_signal is not None:
-            raw_signal = scalp_signal
-            snapshot["setup"] = "SCALP_5M"
-            snapshot["scalp_quality"] = scalp_signal.get("quality_score")
+    scalp_signal = analyze_scalp(market_data, time.time(), snapshot)
+    candidates = [x for x in (raw_signal, structure_signal, scalp_signal) if x]
+    # One decision path: disagreement blocks; no strategy may override another.
+    sides = {str(x.get("side", "")).upper() for x in candidates}
+    if len(sides) > 1:
+        print("SIGNAL_FILTERED conflicting analytical directions", flush=True)
+        raw_signal = None
+    else:
+        raw_signal = candidates[0] if candidates else None
+    snapshot["unified_candidates"] = len(candidates)
+    snapshot["unified_sides"] = sorted(sides)
     # Optional strict gates; missing calendar is explicitly reported.
     from app.pro_filters import confirmation, news_guard, data_quality
     if raw_signal:
@@ -756,7 +759,7 @@ def run_engine_once():
         confirm_ok, confirm_reason = confirmation(raw_signal, market_data)
         quality = data_quality(snapshot)
         snapshot["pro_filters"] = {"news": news_reason, "confirmation": confirm_reason, "data": quality}
-        if not news_ok or quality == "stale" or (os.getenv("STRICT_CONFIRMATION", "false").lower() == "true" and not confirm_ok):
+        if not news_ok or quality == "stale" or not confirm_ok:
             print(f"SIGNAL_FILTERED news={news_reason} confirmation={confirm_reason} data={quality}", flush=True)
             raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
