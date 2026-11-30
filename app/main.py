@@ -762,6 +762,19 @@ def run_engine_once():
         if not news_ok or quality == "stale" or not confirm_ok:
             print(f"SIGNAL_FILTERED news={news_reason} confirmation={confirm_reason} data={quality}", flush=True)
             raw_signal = None
+    # Mandatory unified gate: all evidence belongs to the same candidate.
+    if raw_signal:
+        side = str(raw_signal.get("side", "")).upper()
+        bias = str(snapshot.get("higher_timeframe_bias", "")).upper()
+        harmonic_side = harmonic_diagnostic.get("side")
+        harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
+        ict_confirmed = bool(harmonic_diagnostic.get("liquidity_sweep") or harmonic_diagnostic.get("fair_value_gap"))
+        bias_ok = bias in ({"BUY", "BULLISH", "BULL"} if side == "BUY" else {"SELL", "BEARISH", "BEAR")
+        # No opposing harmonic pattern; require closed-candle ICT evidence.
+        gate_ok = bias_ok and ict_confirmed and (not harmonic_confirmed or harmonic_side == side)
+        snapshot["unified_gate"] = {"bias_ok": bias_ok, "ict_ok": ict_confirmed, "harmonic_ok": not harmonic_confirmed or harmonic_side == side}
+        if not gate_ok:
+            raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
     if raw_signal:
         try:
