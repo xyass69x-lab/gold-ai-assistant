@@ -962,3 +962,18 @@ def health():
         "engine": ENGINE_STATE["status"],
         "notifications_pending": pending_notification_count(),
     }
+# Read-only test diagnostics; does not alter signal eligibility.
+from app.pro_audit import audit as pro_audit, freshness as pro_freshness
+
+@app.get("/api/pro-audit")
+def pro_audit_report():
+    with closing(_db()) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = [dict(r) for r in conn.execute(
+            "SELECT status,entry,stop_loss,take_profit_1,take_profit FROM signals ORDER BY id"
+        )]
+    result = pro_audit(rows)
+    result["engine_status"] = ENGINE_STATE.get("status")
+    result["last_candle"] = ENGINE_STATE.get("last_candle")
+    result["mode"] = "manual_demo_read_only"
+    return result
