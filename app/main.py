@@ -742,6 +742,15 @@ def run_engine_once():
             raw_signal = scalp_signal
             snapshot["setup"] = "SCALP_5M"
             snapshot["scalp_quality"] = scalp_signal.get("quality_score")
+    # Optional strict gates; missing calendar is explicitly reported.
+    from app.pro_filters import confirmation, news_guard, data_quality
+    if raw_signal:
+        news_ok, news_reason = news_guard()
+        confirm_ok, confirm_reason = confirmation(raw_signal, market_data)
+        quality = data_quality(snapshot)
+        snapshot["pro_filters"] = {"news": news_reason, "confirmation": confirm_reason, "data": quality}
+        if not news_ok or quality == "stale" or (os.getenv("STRICT_CONFIRMATION", "false").lower() == "true" and not confirm_ok):
+            raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
     if raw_signal:
         try:
