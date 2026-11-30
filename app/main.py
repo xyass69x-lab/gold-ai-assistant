@@ -733,6 +733,12 @@ def run_engine_once():
     previous_candle = ENGINE_STATE.get("last_candle")
     market_data = fetch_market_data()
     candles = market_data["m5"]
+    try:
+        from app.harmonic_ict import analyze as analyze_harmonic
+        harmonic_diagnostic = analyze_harmonic(candles)
+    except Exception as exc:
+        harmonic_diagnostic = {"status": "error", "error": type(exc).__name__}
+
     snapshot, raw_signal = analyze_mtf(market_data, time.time())
     structure_signal = analyze_structure(market_data, time.time(), snapshot)
     if structure_signal is not None:
@@ -791,6 +797,7 @@ def run_engine_once():
         "price": snapshot["price"],
         "last_candle": snapshot["candle_at"],
         "last_checked": snapshot["checked_at"],
+        "harmonic_ict": harmonic_diagnostic,
         "last_error": None,
         "indicators": {k: snapshot.get(k) for k in ("ema20", "ema50", "ema200", "rsi14", "atr14", "quality_score", "higher_timeframe_bias", "setup", "scalp_quality")},
     }
