@@ -771,8 +771,14 @@ def run_engine_once():
         ict_confirmed = bool(harmonic_diagnostic.get("liquidity_sweep") or harmonic_diagnostic.get("fair_value_gap"))
         bias_ok = bias in ({"BUY", "BULLISH", "BULL"} if side == "BUY" else {"SELL", "BEARISH", "BEAR")
         # No opposing harmonic pattern; require closed-candle ICT evidence.
-        gate_ok = bias_ok and ict_confirmed and (not harmonic_confirmed or harmonic_side == side)
-        snapshot["unified_gate"] = {"bias_ok": bias_ok, "ict_ok": ict_confirmed, "harmonic_ok": not harmonic_confirmed or harmonic_side == side}
+        # Geometry and price location are evidence, not independent signal producers.
+        levels = [float(x[k]) for x in candles[:-1][-48:] for k in ("high", "low")]
+        entry = float(raw_signal["entry"])
+        atr = float(snapshot.get("atr14") or 0)
+        tolerance = max(atr * 0.5, entry * 0.0001)
+        level_ok = bool(levels) and any(abs(entry - v) <= tolerance for v in levels)
+        gate_ok = bias_ok and ict_confirmed and level_ok and (not harmonic_confirmed or harmonic_side == side)
+        snapshot["unified_gate"] = {"bias_ok": bias_ok, "level_ok": level_ok, "ict_ok": ict_confirmed, "harmonic_ok": not harmonic_confirmed or harmonic_side == side}
         if not gate_ok:
             raw_signal = None
     # Add closed-candle pattern evidence without changing signal eligibility.
