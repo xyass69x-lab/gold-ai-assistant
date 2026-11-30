@@ -765,7 +765,7 @@ def run_engine_once():
     # Mandatory unified gate: all evidence belongs to the same candidate.
     if raw_signal:
         side = str(raw_signal.get("side", "")).upper()
-        bias = str(snapshot.get("higher_timeframe_bias", "")).upper()
+        bias = snapshot.get("higher_timeframe_bias") or {}
         harmonic_side = harmonic_diagnostic.get("side")
         harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
         ict_confirmed = bool(harmonic_diagnostic.get("liquidity_sweep") or harmonic_diagnostic.get("fair_value_gap"))
