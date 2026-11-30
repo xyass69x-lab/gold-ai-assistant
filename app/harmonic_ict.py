@@ -22,8 +22,14 @@ def analyze(bars):
                     pivots[-1] = p
             else:
                 pivots.append(p)
+    last, prev = b[-1], b[-2]
+    ict = {}
+    for side in ("BUY", "SELL"):
+        sweep = (last["low"] < prev["low"] and last["close"] > prev["low"]) if side == "BUY" else (last["high"] > prev["high"] and last["close"] < prev["high"])
+        fvg = last["low"] > b[-3]["high"] if side == "BUY" else last["high"] < b[-3]["low"]
+        ict[side] = {"liquidity_sweep": bool(sweep), "fair_value_gap": bool(fvg)}
     if len(pivots) < 5:
-        return {"status": "no_confirmed_pattern"}
+        return {"status": "no_confirmed_pattern", "ict": ict}
     p = pivots[-5:]
     x,a,bb,c,d = [v[1] for v in p]
     xa = abs(a-x)
@@ -41,5 +47,5 @@ def analyze(bars):
     fvg = b[-1]["low"] > b[-3]["high"] if side == "BUY" else b[-1]["high"] < b[-3]["low"]
     return {"status":"confirmed_geometry" if names else "no_confirmed_pattern",
             "patterns":names, "side":side, "ratios":{"AB_XA":round(ab,4),"BC_AB":round(bc,4),"AD_XA":round(ad,4)},
-            "D":d, "pivot_time":p[-1][2], "liquidity_sweep":bool(sweep),
+            "ict":ict, "D":d, "pivot_time":p[-1][2], "liquidity_sweep":bool(sweep),
             "fair_value_gap":bool(fvg), "mode":"diagnostic_only"}
