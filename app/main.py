@@ -568,7 +568,7 @@ def deliver_pending_trade_events(limit: int = 20):
         """, (limit,)).fetchall()
     for event_id, message in pending:
         sent, note = telegram_send(message)
-        print(f"MARKET_REPORT_DELIVERY sent={sent} status={note}", flush=True)
+        print(f"TRADE_EVENT_DELIVERY event_id={event_id} sent={sent} status={note}", flush=True)
         with closing(_db()) as conn:
             conn.execute("""
                 UPDATE trade_event_outbox SET sent=?, attempts=attempts+1,
@@ -589,15 +589,21 @@ def deliver_pending_notifications(limit: int = 10):
             SET sent=1, last_error='expired: market candle older than 90 minutes'
             WHERE sent=0 AND datetime(candle_at) < datetime('now', '-90 minutes')
         """)
+        expired_count = conn.execute("SELECT changes()").fetchone()[0]
         conn.commit()
+        if expired_count:
+            print(f"NOTIFICATION_EXPIRED count={expired_count}", flush=True)
         pending = conn.execute("""
             SELECT id, signal_id, message FROM notification_outbox
             WHERE sent=0 AND datetime(candle_at) >= datetime('now', '-90 minutes')
             ORDER BY id LIMIT ?
         """, (limit,)).fetchall()
 
+    if pending:
+        print(f"NOTIFICATION_DELIVERY_ATTEMPT count={len(pending)}", flush=True)
     for outbox_id, signal_id, message in pending:
         sent, note = telegram_send(message)
+        print(f"SIGNAL_NOTIFICATION_DELIVERY outbox_id={outbox_id} signal_id={signal_id} sent={sent} status={note}", flush=True)
         with closing(_db()) as conn:
             conn.execute("""
                 UPDATE notification_outbox
@@ -699,11 +705,15 @@ def build_market_report(candles, snapshot):
 
 def queue_market_report(candle_at: str, message: str):
     with closing(_db()) as conn:
-        conn.execute("""
+        cursor = conn.execute("""
             INSERT OR IGNORE INTO market_report_outbox
             (candle_at, message, created_at) VALUES (?, ?, ?)
         """, (candle_at, message, datetime.now(timezone.utc).isoformat()))
         conn.commit()
+        if cursor.rowcount:
+            print(f"MARKET_REPORT_QUEUED candle_at={candle_at}", flush=True)
+        else:
+            print(f"MARKET_REPORT_ALREADY_QUEUED candle_at={candle_at}", flush=True)
 
 
 def deliver_pending_market_reports(limit: int = 5):
@@ -713,8 +723,11 @@ def deliver_pending_market_reports(limit: int = 5):
             WHERE sent=0 AND datetime(candle_at) >= datetime('now', '-90 minutes')
             ORDER BY id LIMIT ?
         """, (limit,)).fetchall()
+    if pending:
+        print(f"MARKET_REPORT_DELIVERY_ATTEMPT count={len(pending)}", flush=True)
     for report_id, message in pending:
         sent, note = telegram_send(message)
+        print(f"MARKET_REPORT_DELIVERY report_id={report_id} sent={sent} status={note}", flush=True)
         with closing(_db()) as conn:
             conn.execute("""
                 UPDATE market_report_outbox
@@ -832,12 +845,16 @@ def run_engine_once():
         "indicators": {k: snapshot.get(k) for k in ("ema20", "ema50", "ema200", "rsi14", "atr14", "quality_score", "higher_timeframe_bias", "setup", "scalp_quality")},
     }
 
-    # Schedule by UTC half-hour bucket, even if the exact boundary candle was missed.
-    if True:  # schedule reports independently of candle age
-        report_time = datetime.fromtimestamp(
-            int(datetime.now(timezone.utc).timestamp()) // 1800 * 1800, timezone.utc
-        ).isoformat()
-        queue_market_report(report_time, build_market_report(candles, snapshot))
+    # Reports are auxiliary: a report formatting/freshness issue must never
+    # interrupt signal persistence, trade tracking, or notification delivery.
+    report_time = datetime.fromtimestamp(
+        int(datetime.now(timezone.utc).timestamp()) // 1800 * 1800, timezone.utc
+    ).isoformat()
+    try:
+        report_message = build_market_report(candles, snapshot)
+        queue_market_report(report_time, report_message)
+    except Exception as exc:
+        print(f"MARKET_REPORT_BUILD_SKIPPED error={type(exc).__name__}: {str(exc)[:180]}", flush=True)
     deliver_pending_market_reports()
     signal = None
     rr = None
