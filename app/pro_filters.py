@@ -8,19 +8,19 @@ def parse_time(value):
     return d.astimezone(timezone.utc)
 
 def confirmation(signal, data):
+    """Check the direction of the latest closed M5 candle.
+    Each strategy keeps its own setup confirmation: MTF breakout, structure
+    swing break, or scalp EMA rejection. Avoid a second 20-bar breakout gate.
+    """
     side = str(signal.get("side", "")).upper()
     bars = data.get("m5", [])
-    if side not in ("BUY", "SELL") or len(bars) < 22:
+    if side not in ("BUY", "SELL") or len(bars) < 2:
         return False, "insufficient_m5"
-    closed = bars[-2]
-    prior = bars[-22:-2]
+    closed = bars[-1]
     close = float(closed["close"])
     op = float(closed["open"])
-    if side == "BUY":
-        ok = close > op and close > max(float(b["high"]) for b in prior)
-    else:
-        ok = close < op and close < min(float(b["low"]) for b in prior)
-    return ok, "m5_closed_breakout" if ok else "no_m5_breakout"
+    ok = close > op if side == "BUY" else close < op
+    return ok, "m5_directional_close" if ok else "m5_candle_direction_mismatch"
 
 def news_guard(now=None):
     # Calendar must be supplied by an operator or external integration.
