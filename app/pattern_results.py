@@ -37,7 +37,7 @@ def weekly_results(db):
     since=(datetime.now(timezone.utc)-timedelta(days=7)).isoformat()
     with closing(db()) as conn:
         rows=conn.execute("""SELECT status,tp1_hit,entry,stop_loss,take_profit_1,
-          take_profit FROM signals WHERE updated>=? AND status!='UNTRACKED'""",(since,)).fetchall()
+          take_profit FROM signals WHERE COALESCE(closed_at, updated)>=? AND status!='UNTRACKED'""",(since,)).fetchall()
     wins=losses=active=expired=0
     total=0.0
     for status,tp1,entry,stop,t1,t2 in rows:
