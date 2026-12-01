@@ -770,7 +770,14 @@ def run_engine_once():
         harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
         ict = harmonic_diagnostic.get("ict", {}).get(side, {})
         ict_confirmed = bool(ict.get("liquidity_sweep") or ict.get("fair_value_gap"))
-        bias_ok = bias in ({"BUY", "BULLISH", "BULL"} if side == "BUY" else {"SELL", "BEARISH", "BEAR"})
+        expected_bias = "BULLISH" if side == "BUY" else "BEARISH"
+        opposing_bias = "BEARISH" if side == "BUY" else "BULLISH"
+        h1_bias = str(bias.get("h1", "UNAVAILABLE")).upper()
+        h4_bias = str(bias.get("h4", "UNAVAILABLE")).upper()
+        d1_bias = str(bias.get("d1", "UNAVAILABLE")).upper()
+        bias_ok = (h1_bias == expected_bias and
+                   h4_bias not in (opposing_bias, "UNAVAILABLE") and
+                   d1_bias not in (opposing_bias, "UNAVAILABLE"))
         # No opposing harmonic pattern; require closed-candle ICT evidence.
         # Geometry and price location are evidence, not independent signal producers.
         levels = [float(x[k]) for x in candles[:-1][-48:] for k in ("high", "low")]
