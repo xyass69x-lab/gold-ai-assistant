@@ -1,7 +1,43 @@
 services:
   - type: web
     name: gold-ai-assistant
-    runtime: python
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    runtime: docker
+    plan: starter
     healthCheckPath: /health
+    disk:
+      name: the-last-chance-data
+      mountPath: /srv/app/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /srv/app/data/the_last_chance.sqlite3
+      - key: DRY_RUN
+        value: "true"
+      - key: POLL_SECONDS
+        value: "300"
+      - key: SESSION_FILTER_ENABLED
+        value: "true"
+      - key: NEWS_FILTER_ENABLED
+        value: "true"
+      - key: NEWS_CALENDAR_URL
+        sync: false
+      - key: NEWS_CALENDAR_API_KEY
+        sync: false
+      - key: NEWS_CALENDAR_MAX_AGE_HOURS
+        value: "6"
+      - key: NEWS_BLACKOUT_BEFORE_MINUTES
+        value: "30"
+      - key: NEWS_BLACKOUT_AFTER_MINUTES
+        value: "30"
+      - key: MIN_CANDLES_PER_FRAME
+        value: "100"
+      - key: TWELVE_DATA_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: ADMIN_API_KEY
+        sync: false
