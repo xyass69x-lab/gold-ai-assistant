@@ -9,5 +9,5 @@ RUN echo "98cf86309df2e631697d27becebc6bab5f1f11609d154dba4ab0eac5586ce166  /tmp
     && rm -rf /tmp/the-last-chance /tmp/the-last-chance.zip /var/lib/apt/lists/*
 RUN pip install --no-cache-dir .
 ENV PYTHONUNBUFFERED=1
-EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+EXPOSE 10000
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-10000}"]
