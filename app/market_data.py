@@ -156,6 +156,16 @@ def _fetch_chart(interval, period_range, cache_seconds, force=False):
         if response.status_code == 429:
             raise MarketDataError("وصل XAUS إلى حد الطلبات المؤقت؛ أوقفنا الإشارات لحين التعافي.")
         if response.status_code == 503:
+            # XAUS can have brief upstream outages. Reuse the last downloaded
+            # snapshot only as a temporary bridge; fetch_market_data applies
+            # the existing M5/M15/H1/D1 freshness limits before any signal.
+            if cached and cached.get("candles"):
+                print(
+                    f"XAUS_TEMPORARY_503_CACHE_FALLBACK interval={interval} "
+                    f"cached_age_seconds={int(max(0, now - cached.get('fetched_at', now)))}",
+                    flush=True,
+                )
+                return list(cached["candles"])
             raise MarketDataError("مصدر XAUS لا يملك بيانات سوق متاحة حالياً (503).")
         response.raise_for_status()
         payload = response.json()
