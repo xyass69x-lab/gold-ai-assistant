@@ -81,7 +81,7 @@ class MarketDataFetchTests(unittest.TestCase):
 
     def test_xaus_503_uses_cached_snapshot_for_existing_freshness_checks(self):
         now = 1_800_000_000
-        cached_bars = self._bars(int(now) - 120 * 3600, 240, 3600)
+        cached_bars = self._bars(int(now) - 240 * 3600, 240, 3600)
         key = ("1h", "3mo")
         old_cache = market_data._CACHE.get(key)
         market_data._CACHE[key] = {
