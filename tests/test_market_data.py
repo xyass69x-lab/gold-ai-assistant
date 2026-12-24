@@ -101,6 +101,34 @@ class MarketDataFetchTests(unittest.TestCase):
             else:
                 market_data._CACHE[key] = old_cache
 
+    def test_xaus_503_uses_twelve_data_when_process_cache_is_empty(self):
+        key = ("1h", "3mo")
+        old_cache = market_data._CACHE.pop(key, None)
+        xaus_response = Mock()
+        xaus_response.status_code = 503
+        fallback_response = Mock()
+        fallback_response.status_code = 200
+        fallback_response.json.return_value = {
+            "meta": {"symbol": "XAU/USD"},
+            "values": [{
+                "datetime": "2026-12-24 08:00:00",
+                "open": "4000", "high": "4010",
+                "low": "3990", "close": "4005", "volume": "10",
+            }],
+        }
+        try:
+            with patch.dict("os.environ", {"TWELVE_DATA_API_KEY": "test-key"}), \
+                 patch.object(market_data.requests, "get",
+                              side_effect=[xaus_response, fallback_response]):
+                result = market_data._fetch_chart("1h", "3mo", 60)
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0]["close"], 4005.0)
+            self.assertEqual(market_data._CACHE[key]["candles"], result)
+        finally:
+            market_data._CACHE.pop(key, None)
+            if old_cache is not None:
+                market_data._CACHE[key] = old_cache
+
     def test_builds_all_timeframes_from_xaus_history(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
         m5 = self._bars(int(now) - 1200 * 300, 1200, 300)
