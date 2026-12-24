@@ -79,6 +79,28 @@ class MarketDataFetchTests(unittest.TestCase):
             "volume": None,
         } for i in range(count)]
 
+    def test_xaus_503_uses_cached_snapshot_for_existing_freshness_checks(self):
+        now = 1_800_000_000
+        cached_bars = self._bars(int(now) - 120 * 3600, 240, 3600)
+        key = ("1h", "3mo")
+        old_cache = market_data._CACHE.get(key)
+        market_data._CACHE[key] = {
+            "fetched_at": now - 600,
+            "expires_at": now - 1,
+            "candles": cached_bars,
+        }
+        response = Mock()
+        response.status_code = 503
+        try:
+            with patch.object(market_data.requests, "get", return_value=response):
+                result = market_data._fetch_chart("1h", "3mo", 60)
+            self.assertEqual(result, cached_bars)
+        finally:
+            if old_cache is None:
+                market_data._CACHE.pop(key, None)
+            else:
+                market_data._CACHE[key] = old_cache
+
     def test_builds_all_timeframes_from_xaus_history(self):
         now = datetime(2026, 11, 25, tzinfo=timezone.utc).timestamp()
         m5 = self._bars(int(now) - 1200 * 300, 1200, 300)
