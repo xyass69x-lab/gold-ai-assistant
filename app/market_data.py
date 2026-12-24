@@ -4,6 +4,7 @@ XAUS supplies M15/H1/H4 context and historical M5 for backtests. BiQuote supplie
 closed live M5 candles plus a fresh bid/ask quote. Neither feed is XTB execution.
 """
 import math
+import os
 import time
 from datetime import datetime, timezone
 
@@ -139,6 +140,79 @@ def _validate_bar(item):
         return None
 
 
+def _fetch_twelvedata_chart(interval):
+    """Use the already-configured Twelve Data feed only when XAUS is unavailable."""
+    api_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+    if not api_key:
+        raise MarketDataError("XAUS متوقف ولا يوجد مفتاح Twelve Data للمصدر الاحتياطي.")
+
+    intervals = {"1m": "1min", "5m": "5min", "15m": "15min",
+                 "1h": "1h", "60min": "1h", "1d": "1day"}
+    td_interval = intervals.get(interval)
+    if not td_interval:
+        raise MarketDataError(f"الإطار {interval} غير مدعوم في المصدر الاحتياطي.")
+
+    try:
+        response = requests.get(
+            "https://api.twelvedata.com/time_series",
+            params={
+                "symbol": "XAU/USD",
+                "interval": td_interval,
+                "outputsize": 5000,
+                "timezone": "UTC",
+                "apikey": api_key,
+            },
+            headers=HEADERS,
+            timeout=20,
+        )
+        if response.status_code == 429:
+            raise MarketDataError("Twelve Data بلغ حد الطلبات؛ أوقفنا الإشارات مؤقتاً.")
+        response.raise_for_status()
+        payload = response.json()
+    except MarketDataError:
+        raise
+    except (requests.RequestException, ValueError) as exc:
+        # Do not include the request URL: it contains the API key.
+        raise MarketDataError(
+            f"تعذر الاتصال بمصدر Twelve Data الاحتياطي ({type(exc).__name__})."
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise MarketDataError("استجابة Twelve Data الاحتياطية غير صالحة.")
+    if payload.get("status") == "error" or payload.get("code"):
+        message = payload.get("message") or payload.get("message_detail") or "provider error"
+        raise MarketDataError(f"Twelve Data: {str(message)[:180]}")
+
+    meta = payload.get("meta") or {}
+    returned_symbol = str(meta.get("symbol") or "XAU/USD").upper().replace(" ", "")
+    if returned_symbol not in ("XAU/USD", "XAUUSD"):
+        raise MarketDataError(f"رمز غير متوقع من المصدر الاحتياطي: {returned_symbol}")
+
+    candles = []
+    for item in payload.get("values") or []:
+        if not isinstance(item, dict):
+            continue
+        bar = _validate_bar({
+            "timestamp": item.get("datetime"),
+            "open": item.get("open"),
+            "high": item.get("high"),
+            "low": item.get("low"),
+            "close": item.get("close"),
+            "volume": item.get("volume"),
+        })
+        if bar is not None:
+            candles.append(bar)
+    candles.sort(key=lambda bar: bar["timestamp"])
+    candles = list({bar["timestamp"]: bar for bar in candles}.values())
+    if not candles:
+        raise MarketDataError(f"لم تصل شموع صالحة من Twelve Data ({interval}).")
+    print(
+        f"MARKET_DATA_FAILOVER source=TwelveData interval={interval} candles={len(candles)}",
+        flush=True,
+    )
+    return candles
+
+
 def _fetch_chart(interval, period_range, cache_seconds, force=False):
     now = time.time()
     cache_key = (interval, period_range)
@@ -166,7 +240,18 @@ def _fetch_chart(interval, period_range, cache_seconds, force=False):
                     flush=True,
                 )
                 return list(cached["candles"])
-            raise MarketDataError("مصدر XAUS لا يملك بيانات سوق متاحة حالياً (503).")
+            # No in-memory cache survives a Render restart. Use the existing
+            # Twelve Data credential as a secondary OHLC source, then let the
+            # normal closed-candle and freshness guards decide whether signals
+            # are safe. XAUS remains the primary source.
+            fallback_bars = _fetch_twelvedata_chart(interval)
+            fetched_at = time.time()
+            _CACHE[cache_key] = {
+                "fetched_at": fetched_at,
+                "expires_at": _next_cache_expiry(interval, fetched_at),
+                "candles": list(fallback_bars),
+            }
+            return fallback_bars
         response.raise_for_status()
         payload = response.json()
     except MarketDataError:
