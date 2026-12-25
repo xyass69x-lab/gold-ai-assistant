@@ -60,6 +60,9 @@ def analyze_confluence(data, side, entry, pip_size=None):
     highs, lows = _pivots(m15[-80:])
     last = m15[-1]
     prev = m15[-2]
+    # M15 is the primary confirmation candle: it must close in the candidate direction.
+    if (side == "BUY" and last["close"] <= last["open"]) or (side == "SELL" and last["close"] >= last["open"]):
+        return {"ok": False, "reason": "m15_confirmation_candle_failed"}
     bullish_structure = len(highs) >= 2 and len(lows) >= 2 and highs[-1] >= highs[-2] and lows[-1] >= lows[-2]
     bearish_structure = len(highs) >= 2 and len(lows) >= 2 and highs[-1] <= highs[-2] and lows[-1] <= lows[-2]
     buy_sweep = last["low"] < prev["low"] and last["close"] > prev["low"]
