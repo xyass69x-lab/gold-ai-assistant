@@ -505,6 +505,7 @@ def track_open_trades(candles, now=None):
             continue
         current_status = status
         current_tp1 = bool(tp1_hit)
+        tp1_before_loop = current_tp1
         current_tp2 = status == "TP2_HIT"
         last_ts = last_checked or int(signal_ts)
         for bar in completed:
@@ -564,7 +565,7 @@ def track_open_trades(candles, now=None):
         # After TP1, send at most one initial continuation alert and one later
         # reversal warning. These are advisory only; the bot never closes or
         # modifies a position and never moves the stop automatically.
-        if current_tp1 and len(completed) >= 55:
+        if tp1_before_loop and current_status in ("TP1_HIT", "TP2_HIT") and len(completed) >= 55:
             from app.strategy_mtf import ema
             recent = completed[-60:]
             closes = [float(x["close"]) for x in recent]
