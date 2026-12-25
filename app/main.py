@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field, ValidationError
 
-from app.market_data import fetch_market_data
+from app.market_data import MarketClosedError, fetch_market_data
 from app.strategy_mtf import analyze_mtf
 from app.scalp_strategy import analyze_scalp
 from app.structure_strategy import analyze_structure
@@ -892,6 +892,23 @@ async def engine_loop():
     while True:
         try:
             await asyncio.to_thread(run_engine_once)
+        except MarketClosedError as exc:
+            # A scheduled market closure is a normal waiting state, not an engine fault.
+            was_closed = ENGINE_STATE.get("status") == "market_closed"
+            ENGINE_STATE.update({
+                "status": "market_closed",
+                "message": "سوق الذهب مغلق حالياً — سيعاود البوت التحليل تلقائياً عند افتتاحه",
+                "last_error": None,
+                "last_checked": datetime.now(timezone.utc).isoformat(),
+            })
+            if not was_closed:
+                print(f"MARKET_CLOSED_WAIT {str(exc)[:180]}", flush=True)
+            try:
+                await asyncio.to_thread(deliver_pending_notifications)
+                await asyncio.to_thread(deliver_pending_market_reports)
+                await asyncio.to_thread(deliver_pending_trade_events)
+            except Exception:
+                pass
         except Exception as exc:
             safe_error = f"{type(exc).__name__}: {str(exc)}"[:300]
             ENGINE_STATE.update({
