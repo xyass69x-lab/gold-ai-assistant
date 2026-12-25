@@ -32,10 +32,12 @@ def evaluate_trade_candle(
     events = []
     new_tp1 = bool(tp1_hit)
     new_tp2 = bool(tp2_hit)
-    if tp3_touched and not tp2_hit:
+    if tp3_touched:
         if not tp1_hit:
             events.append("TP1")
-        events.extend(["TP2", "TP3"])
+        if not tp2_hit:
+            events.append("TP2")
+        events.append("TP3")
         return "TP3_HIT", True, True, events, take_profit_3
     if tp2_touched and not tp2_hit:
         if not tp1_hit:
