@@ -35,6 +35,7 @@ class MultiTimeframeStrategyTests(unittest.TestCase):
             "m15": bars(self.now - 220 * 900, 220, 900),
             "h1": bars(self.now - 60 * 3600, 60, 3600),
             "h4": bars(self.now - 60 * 14400, 60, 14400),
+            "d1": bars(self.now - 70 * 86400, 60, 86400),
         }
 
     def test_ema_warms_up_without_lookahead(self):
