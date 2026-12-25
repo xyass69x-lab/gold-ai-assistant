@@ -71,7 +71,7 @@ class MultiTimeframeTests(unittest.TestCase):
             "h4_age_seconds": 1,
         }
         snapshot, signal = analyze_mtf(data, now)
-        self.assertEqual(snapshot["timeframe"], "M5/M15/H1/H4")
+        self.assertEqual(snapshot["timeframe"], "M1/M5/M15/H1/H4/D1")
         self.assertEqual(snapshot["higher_timeframe_bias"]["h4"], "BULLISH")
         self.assertIsNone(signal)
 
