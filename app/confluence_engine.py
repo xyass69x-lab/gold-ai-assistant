@@ -34,14 +34,19 @@ def analyze_confluence(data, side, entry, pip_size=None):
     Inputs are closed M5/M15/H1 bars. The score is a technical evidence count,
     not a win probability. No future candles are accessed.
     """
-    m5 = [b for b in data.get("m5", []) if b]
-    m15 = [b for b in data.get("m15", []) if b]
-    h1 = [b for b in data.get("h1", []) if b]
-    if len(m5) < 60 or len(m15) < 60 or len(h1) < 30:
-        return {"ok": False, "reason": "insufficient_closed_history"}
-
-    m5, m15, h1 = m5[:-1], m15[:-1], h1[:-1]
-    if len(m5) < 50 or len(m15) < 50 or len(h1) < 25:
+    from datetime import datetime
+    checked_at = data.get("checked_at")
+    try:
+        now_ts = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return {"ok": False, "reason": "missing_checked_at"}
+    m5 = [b for b in data.get("m5", [])
+          if int(b["timestamp"]) + 300 <= now_ts]
+    m15 = [b for b in data.get("m15", [])
+           if int(b["timestamp"]) + 900 <= now_ts]
+    h1 = [b for b in data.get("h1", [])
+          if int(b["timestamp"]) + 3600 <= now_ts]
+    if len(m5) < 60 or len(m15) < 205 or len(h1) < 30:
         return {"ok": False, "reason": "insufficient_closed_history"}
 
     side = str(side).upper()
@@ -179,6 +184,7 @@ def analyze_confluence(data, side, entry, pip_size=None):
         if (level > price if side == "BUY" else level > 0 and level < price):
             if not chosen or abs(level - chosen[-1]) >= max(0.35*m15_atr, 10*pip):
                 chosen.append(level)
+    chosen = sorted(chosen, reverse=(side == "SELL"))
     if len(chosen) < 3:
         return {"ok": False, "reason": "insufficient_structural_targets", "score": score, "votes": votes}
 
