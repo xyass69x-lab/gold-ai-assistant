@@ -826,7 +826,10 @@ def run_engine_once():
                 "confidence": int(round(confluence_result["score"] / 6 * 100)),
                 "reason": str(raw_signal.get("reason", "")) +
                     " | تأكيد المدارس: " + ", ".join(confluence_result["aligned"]) +
-                    " | TP1/TP2/TP3 من مستويات هيكلية",
+                    " | TP1 من أقرب دعم/مقاومة؛ " +
+                    ("TP2/TP3 من مستويات هيكلية" if confluence_result.get("target_source") == "structure_only"
+                     else "TP2/TP3 تشمل امتداد ATR عند نقص المستويات") +
+                    " | الوقف بنيوي وبحد أدنى 80 pip",
             })
     # Optional strict gates; missing calendar is explicitly reported.
     from app.pro_filters import confirmation, news_guard, data_quality
