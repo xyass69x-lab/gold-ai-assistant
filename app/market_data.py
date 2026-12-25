@@ -44,6 +44,11 @@ class MarketDataError(RuntimeError):
     pass
 
 
+class MarketClosedError(MarketDataError):
+    """Normal waiting state when the provider confirms the market is closed."""
+    pass
+
+
 def _next_cache_expiry(interval, now):
     """Expire just after the next UTC candle boundary."""
     period = INTERVAL_SECONDS[interval]
@@ -309,8 +314,10 @@ def fetch_live_price(now=None, max_age_seconds=45):
     if not isinstance(payload, dict):
         raise MarketDataError("استجابة BiQuote ليست JSON صالحاً")
     try:
-        if payload.get("stale") or payload.get("marketState") != "open":
-            raise MarketDataError("سوق BiQuote مغلق أو أن آخر سعر معلّم كقديم")
+        if payload.get("marketState") != "open":
+            raise MarketClosedError("سوق الذهب مغلق حسب حالة BiQuote")
+        if payload.get("stale"):
+            raise MarketDataError("آخر سعر من BiQuote معلّم كقديم")
         age = float(payload.get("quoteAgeSeconds"))
         timestamp = payload.get("lastQuoteAt") or payload.get("timestamp")
         source_time = _parse_timestamp(timestamp)
@@ -435,6 +442,9 @@ def fetch_market_data(force_refresh=False, now=None, include_live_quote=True, us
     if use_biquote_m5 is None:
         use_biquote_m5 = bool(include_live_quote)
 
+    # Detect a scheduled closure before stale M5 candles are evaluated.
+    live_quote = fetch_live_price(now=now) if include_live_quote else None
+
     h1_raw = _fetch_chart(HTF_INTERVAL, HTF_RANGE, HTF_CACHE_SECONDS, force_refresh)
     h1_closed = _closed_only(h1_raw, HTF_SECONDS, now)
     if not h1_closed:
@@ -517,7 +527,7 @@ def fetch_market_data(force_refresh=False, now=None, include_live_quote=True, us
         "symbol": "XAUUSD",
         "source": source,
         "live_price_source": LIVE_PRICE_SOURCE,
-        "live_quote": fetch_live_price(now=now) if include_live_quote else None,
+        "live_quote": live_quote,
         "m5": m5_raw,
         "m15": m15_raw,
         "h1": h1_raw,
