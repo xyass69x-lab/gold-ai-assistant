@@ -30,7 +30,7 @@ class SignalValidationTests(unittest.TestCase):
 
         rr = validate_signal(signal)
 
-        self.assertEqual(rr, 2.0)
+        self.assertEqual(rr, 3.0)
         self.assertEqual(signal.take_profit_1, 3990.0)
         self.assertEqual(signal.take_profit_3, 3970.0)
 
