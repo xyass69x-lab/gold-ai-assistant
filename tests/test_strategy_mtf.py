@@ -35,6 +35,7 @@ class MultiTimeframeStrategyTests(unittest.TestCase):
             "m15": bars(self.now - 220 * 900, 220, 900),
             "h1": bars(self.now - 60 * 3600, 60, 3600),
             "h4": bars(self.now - 60 * 14400, 60, 14400),
+            "d1": bars(self.now - 70 * 86400, 60, 86400),
         }
 
     def test_ema_warms_up_without_lookahead(self):
@@ -120,7 +121,7 @@ class MultiTimeframeStrategyTests(unittest.TestCase):
         self.assertEqual(snapshot["quality_score_type"], "technical_quality_v3_not_win_probability")
         self.assertAlmostEqual(sum(snapshot["quality_score_parts"].values()), snapshot["quality_score"], delta=0.6)
         self.assertEqual(set(snapshot["quality_score_parts"]), {
-            "trend_strength_and_slope", "m15_ema_structure", "h1_h4_alignment", "m15_setup_quality",
+            "trend_strength_and_slope", "m15_ema_structure", "h1_alignment", "m15_setup_quality",
             "m5_trigger_strength", "rsi_position",
         })
         self.assertGreaterEqual(signal["confidence"], 80)

@@ -60,13 +60,18 @@ class MultiTimeframeTests(unittest.TestCase):
             "m15": resample_candles(m5, 300, 900),
             "h1": resample_candles(m5, 300, 3600),
             "h4": h4,
+            "d1": [
+                {"timestamp": -60 * 86400 + i * 86400, "open": 2000 + i,
+                 "high": 2002 + i, "low": 1999 + i, "close": 2001 + i}
+                for i in range(60)
+            ],
             "source": "test",
             "checked_at": "test",
             "m5_age_seconds": 1,
             "h4_age_seconds": 1,
         }
         snapshot, signal = analyze_mtf(data, now)
-        self.assertEqual(snapshot["timeframe"], "M5/M15/H1/H4")
+        self.assertEqual(snapshot["timeframe"], "M1/M5/M15/H1/H4/D1")
         self.assertEqual(snapshot["higher_timeframe_bias"]["h4"], "BULLISH")
         self.assertIsNone(signal)
 

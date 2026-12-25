@@ -53,7 +53,7 @@ def test_scalp_signal_passes_application_schema_and_rr_validation():
         "reason": "M5 scalp confirmation", "confidence": 84,
     }
     parsed = Signal(**signal)
-    assert validate_signal(parsed) == 2.0
+    assert validate_signal(parsed) == 3.0
 
 
 def _confirmed_scalp_data():
