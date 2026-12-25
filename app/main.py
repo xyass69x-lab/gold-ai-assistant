@@ -51,7 +51,7 @@ class Signal(BaseModel):
     take_profit: float = Field(gt=0)
     take_profit_1: Optional[float] = Field(default=None, gt=0)
     take_profit_3: Optional[float] = Field(default=None, gt=0)
-    timeframe: str = Field(default="5m", min_length=1, max_length=12)
+    timeframe: str = Field(default="5m", min_length=1, max_length=24)
     reason: str = Field(default="إشارة من استراتيجية TradingView", max_length=500)
     confidence: Optional[int] = Field(default=None, ge=0, le=100)
 
