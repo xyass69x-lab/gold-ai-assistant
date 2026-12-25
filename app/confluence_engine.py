@@ -172,24 +172,29 @@ def analyze_confluence(data, side, entry, pip_size=None):
         targets = list(reversed(supports))
         fallback = [price - 1.5*m15_atr, price - 2.5*m15_atr, price - 3.5*m15_atr]
 
-    # Targets must be in the trade direction and progressively farther away.
+    # TP1 must always be a real nearby support/resistance swing level.
+    # ATR extensions may fill TP2/TP3 only when further structural levels are absent.
     targets = [x for x in targets if (x > price if side == "BUY" else 0 < x < price)]
     targets = sorted(targets, reverse=(side == "SELL"))
-    chosen = []
-    for level in targets:
-        if not chosen or abs(level - chosen[-1]) >= max(0.35*m15_atr, 10*pip):
-            chosen.append(level)
+    if not targets:
+        return {"ok": False, "reason": "no_structural_tp1_level", "score": score, "votes": votes}
+    gap = max(0.35*m15_atr, 10*pip)
+    chosen = [targets[0]]
+    for level in targets[1:]:
         if len(chosen) == 3:
             break
+        if abs(level - chosen[-1]) >= gap:
+            chosen.append(level)
+    structural_count = len(chosen)
     for level in fallback:
         if len(chosen) == 3:
             break
-        if (level > price if side == "BUY" else level > 0 and level < price):
-            if not chosen or abs(level - chosen[-1]) >= max(0.35*m15_atr, 10*pip):
-                chosen.append(level)
-    chosen = sorted(chosen, reverse=(side == "SELL"))
+        farther = level > chosen[-1] if side == "BUY" else 0 < level < chosen[-1]
+        if farther and abs(level - chosen[-1]) >= gap:
+            chosen.append(level)
     if len(chosen) < 3:
         return {"ok": False, "reason": "insufficient_structural_targets", "score": score, "votes": votes}
+    target_source = "structure_only" if structural_count == 3 else "tp1_structure_tp2_tp3_mixed"
 
     risk = abs(price - stop)
     if risk < minimum_stop:
@@ -201,7 +206,7 @@ def analyze_confluence(data, side, entry, pip_size=None):
         "ok": True, "score": score, "votes": votes, "aligned": aligned,
         "opposed": opposed, "stop_loss": round(stop, 4),
         "tp1": round(chosen[0], 4), "tp2": round(chosen[1], 4),
-        "tp3": round(chosen[2], 4), "pip_size": pip,
-        "minimum_stop_distance": round(minimum_stop, 4),
+        "tp3": round(chosen[2], 4), "target_source": target_source,
+        "pip_size": pip, "minimum_stop_distance": round(minimum_stop, 4),
         "atr_m15": round(m15_atr, 4),
     }
