@@ -261,7 +261,7 @@ class MarketDataFetchTests(unittest.TestCase):
         live_m5.assert_called_once()
         self.assertIn("BiQuote M5", data["source"])
         self.assertIn("XAUS M15/H1/H4", data["source"])
-        self.assertEqual(len(data["m15"]), 220)
+        self.assertEqual(len(data["m15"]), 400)
         self.assertEqual(data["live_quote"]["price"], 4001.0)
 
 
