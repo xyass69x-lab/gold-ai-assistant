@@ -299,7 +299,7 @@ def fetch_live_price(now=None, max_age_seconds=45):
             timeout=10,
         )
         if response.status_code == 404:
-            raise MarketDataError("BiQuote لا يملك سعراً حياً حديثاً للذهب حالياً")
+            raise MarketClosedError("لا يتوفر سعر حي حديث من BiQuote حالياً؛ ينتظر البوت عودة بيانات السوق")
         if response.status_code == 429:
             raise MarketDataError("تجاوز مصدر السعر BiQuote حد الطلبات؛ أوقفنا الإشارات مؤقتاً")
         if response.status_code == 503:
