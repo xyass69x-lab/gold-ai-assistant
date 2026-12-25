@@ -22,6 +22,7 @@ from app.scalp_strategy import analyze_scalp
 from app.structure_strategy import analyze_structure
 from app.trade_tracker import evaluate_trade_candle
 from app.pattern_results import scan_patterns, weekly_results
+from app.confluence_engine import analyze_confluence
 
 
 load_dotenv()
@@ -49,6 +50,7 @@ class Signal(BaseModel):
     stop_loss: float = Field(gt=0)
     take_profit: float = Field(gt=0)
     take_profit_1: Optional[float] = Field(default=None, gt=0)
+    take_profit_3: Optional[float] = Field(default=None, gt=0)
     timeframe: str = Field(default="5m", min_length=1, max_length=12)
     reason: str = Field(default="إشارة من استراتيجية TradingView", max_length=500)
     confidence: Optional[int] = Field(default=None, ge=0, le=100)
@@ -99,6 +101,7 @@ def init_db():
         columns = {row[1] for row in conn.execute("PRAGMA table_info(signals)").fetchall()}
         migrations = {
             "take_profit_1": "REAL",
+            "take_profit_3": "REAL",
             "candle_at": "TEXT",
             "status": "TEXT NOT NULL DEFAULT 'UNTRACKED'",
             "tp1_hit": "INTEGER NOT NULL DEFAULT 0",
@@ -148,18 +151,18 @@ def init_db():
 def active_trades_report():
     with closing(_db()) as conn:
         rows = conn.execute("""
-            SELECT id, side, entry, stop_loss, take_profit_1, take_profit, status, tp1_hit
+            SELECT id, side, entry, stop_loss, take_profit_1, take_profit, take_profit_3, status, tp1_hit
             FROM signals WHERE status IN ('OPEN','TP1_HIT')
             ORDER BY id DESC LIMIT 20
         """).fetchall()
     if not rows:
         return "لا توجد صفقات مفتوحة حالياً."
     lines = ["📋 متابعة الصفقات النشطة — XAU/USD"]
-    for signal_id, side, entry, stop, tp1, tp2, status, tp1_hit in rows:
+    for signal_id, side, entry, stop, tp1, tp2, tp3, status, tp1_hit in rows:
         phase = "تم تحقيق TP1 والوقف عند الدخول" if tp1_hit else "بانتظار TP1"
         lines.append(
             f"#{signal_id} {side} | دخول {entry} | الوقف الأصلي {stop} | "
-            f"TP1 {tp1} | TP2 {tp2} | {phase}"
+            f"TP1 {tp1} | TP2 {tp2} | TP3 {tp3} | {phase}"
         )
     return "\n".join(lines)
 
@@ -178,13 +181,13 @@ def load_history():
     global HISTORY, LATEST
     with closing(_db()) as conn:
         rows = conn.execute("""
-            SELECT symbol, side, entry, stop_loss, take_profit, take_profit_1,
+            SELECT symbol, side, entry, stop_loss, take_profit, take_profit_1, take_profit_3,
                    timeframe, reason, rr, updated, telegram, status, tp1_hit,
                    exit_price, closed_at
             FROM signals ORDER BY id DESC LIMIT ?
         """, (MAX_HISTORY,)).fetchall()
     HISTORY = [
-        dict(zip(("symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_1",
+        dict(zip(("symbol", "side", "entry", "stop_loss", "take_profit", "take_profit_1", "take_profit_3",
                   "timeframe", "reason", "rr", "updated", "telegram", "status",
                   "tp1_hit", "exit_price", "closed_at"), row))
         for row in rows
@@ -225,24 +228,20 @@ def validate_signal(s: Signal) -> float:
     # level so the trade tracker never compares a price with None.
     if s.take_profit_1 is None:
         s.take_profit_1 = round((s.entry + s.take_profit) / 2.0, 6)
+    if s.take_profit_3 is None:
+        s.take_profit_3 = round(s.entry + 1.5 * (s.take_profit - s.entry), 6)
 
-    prices = (s.entry, s.stop_loss, s.take_profit, s.take_profit_1)
+    prices = (s.entry, s.stop_loss, s.take_profit, s.take_profit_1, s.take_profit_3)
     if not all(math.isfinite(v) and v > 0 for v in prices):
         raise HTTPException(400, "يجب أن تكون جميع الأسعار أرقاماً موجبة وصالحة")
 
-    if side == "BUY" and not (s.stop_loss < s.entry < s.take_profit):
-        raise HTTPException(400, "ترتيب أسعار الشراء غير صحيح")
-    if side == "SELL" and not (s.take_profit < s.entry < s.stop_loss):
-        raise HTTPException(400, "ترتيب أسعار البيع غير صحيح")
-
-    if s.take_profit_1 is not None:
-        if side == "BUY" and not (s.entry < s.take_profit_1 < s.take_profit):
-            raise HTTPException(400, "ترتيب أهداف الشراء غير صحيح")
-        if side == "SELL" and not (s.take_profit < s.take_profit_1 < s.entry):
-            raise HTTPException(400, "ترتيب أهداف البيع غير صحيح")
+    if side == "BUY" and not (s.stop_loss < s.entry < s.take_profit_1 < s.take_profit < s.take_profit_3):
+        raise HTTPException(400, "ترتيب أهداف الشراء غير صحيح")
+    if side == "SELL" and not (s.take_profit_3 < s.take_profit < s.take_profit_1 < s.entry < s.stop_loss):
+        raise HTTPException(400, "ترتيب أهداف البيع غير صحيح")
 
     risk = abs(s.entry - s.stop_loss)
-    reward = abs(s.take_profit - s.entry)
+    reward = abs(s.take_profit_3 - s.entry)
     if risk <= 0:
         raise HTTPException(400, "مسافة وقف الخسارة غير صالحة")
     rr = reward / risk
@@ -428,9 +427,10 @@ def _signal_message(signal: Signal, rr: float, source: str):
         f"وقف الخسارة: {signal.stop_loss}\n"
         f"TP1: {signal.take_profit_1 if signal.take_profit_1 is not None else 'غير محدد'}\n"
         f"TP2: {signal.take_profit}\n"
-        f"العائد/المخاطرة إلى TP2: 1:{rr:.2f}\n"
+        f"TP3: {signal.take_profit_3}\n"
+        f"العائد/المخاطرة إلى TP3: 1:{rr:.2f}\n"
         + (f"الجودة الفنية: {signal.confidence}/100 (ليست نسبة احتمال الربح)\n" if signal.confidence is not None else "")
-        + "إدارة الصفقة: إغلاق 50% عند TP1؛ ثم نقل وقف الكمية المتبقية إلى الدخول؛ TP2 للكمية المتبقية.\n"
+        + "إدارة الصفقة: تنبيه عند الأهداف؛ بعد TP1 تبقى إدارة الكمية المتبقية بقرارك، دون إغلاق أو نقل وقف تلقائي.\n"
         "صلاحية المتابعة: 24 ساعة من إشارة الدخول.\n"
         f"السبب: {signal.reason}\n"
         f"المصدر: {source}\n"
@@ -466,12 +466,12 @@ def persist_engine_result(
             message = _signal_message(signal, rr, source)
             cursor = conn.execute("""
                 INSERT INTO signals
-                (symbol, side, entry, stop_loss, take_profit, take_profit_1, timeframe,
+                (symbol, side, entry, stop_loss, take_profit, take_profit_1, take_profit_3, timeframe,
                  reason, rr, updated, telegram, candle_at, status, tp1_hit)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'OPEN', 0)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 'OPEN', 0)
             """, (
                 "XAUUSD", signal.side.upper(), signal.entry, signal.stop_loss,
-                signal.take_profit, signal.take_profit_1, signal.timeframe,
+                signal.take_profit, signal.take_profit_1, signal.take_profit_3, signal.timeframe,
                 signal.reason, rr, now, candle_at,
             ))
             conn.execute("""
@@ -765,6 +765,30 @@ def run_engine_once():
         raw_signal = candidates[0] if candidates else None
     snapshot["unified_candidates"] = len(candidates)
     snapshot["unified_sides"] = sorted(sides)
+    confluence_result = None
+    if raw_signal:
+        confluence_result = analyze_confluence(
+            market_data, raw_signal.get("side"), raw_signal.get("entry")
+        )
+        snapshot["school_confluence"] = confluence_result
+        if not confluence_result.get("ok"):
+            print(
+                "SIGNAL_FILTERED school_confluence "
+                f"reason={confluence_result.get('reason')} score={confluence_result.get('score')}",
+                flush=True,
+            )
+            raw_signal = None
+        else:
+            raw_signal.update({
+                "stop_loss": confluence_result["stop_loss"],
+                "take_profit_1": confluence_result["tp1"],
+                "take_profit": confluence_result["tp2"],
+                "take_profit_3": confluence_result["tp3"],
+                "confidence": int(round(confluence_result["score"] / 6 * 100)),
+                "reason": str(raw_signal.get("reason", "")) +
+                    " | تأكيد المدارس: " + ", ".join(confluence_result["aligned"]) +
+                    " | TP1/TP2/TP3 من مستويات هيكلية",
+            })
     # Optional strict gates; missing calendar is explicitly reported.
     from app.pro_filters import confirmation, news_guard, data_quality
     if raw_signal:
@@ -782,7 +806,7 @@ def run_engine_once():
         harmonic_side = harmonic_diagnostic.get("side")
         harmonic_confirmed = harmonic_diagnostic.get("status") == "confirmed_geometry"
         ict = harmonic_diagnostic.get("ict", {}).get(side, {})
-        ict_confirmed = bool(ict.get("liquidity_sweep") or ict.get("fair_value_gap"))
+        ict_confirmed = bool(confluence_result and confluence_result.get("votes", {}).get("ICT") == side)
         expected_bias = "BULLISH" if side == "BUY" else "BEARISH"
         opposing_bias = "BEARISH" if side == "BUY" else "BULLISH"
         h1_bias = str(bias.get("h1", "UNAVAILABLE")).upper()
