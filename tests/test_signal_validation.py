@@ -15,8 +15,9 @@ class SignalValidationTests(unittest.TestCase):
 
         rr = validate_signal(signal)
 
-        self.assertEqual(rr, 2.0)
+        self.assertEqual(rr, 3.0)
         self.assertEqual(signal.take_profit_1, 4010.0)
+        self.assertEqual(signal.take_profit_3, 4030.0)
 
     def test_legacy_sell_signal_gets_midpoint_tp1(self):
         signal = Signal(
@@ -31,6 +32,7 @@ class SignalValidationTests(unittest.TestCase):
 
         self.assertEqual(rr, 2.0)
         self.assertEqual(signal.take_profit_1, 3990.0)
+        self.assertEqual(signal.take_profit_3, 3970.0)
 
     def test_explicit_tp1_outside_target_range_is_rejected(self):
         signal = Signal(
