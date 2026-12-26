@@ -23,6 +23,7 @@ from app.structure_strategy import analyze_structure
 from app.trade_tracker import evaluate_trade_candle
 from app.pattern_results import scan_patterns, weekly_results
 from app.confluence_engine import analyze_confluence
+from app.gtc_structure import analyze_gtc_structure, format_gtc_signal
 
 
 load_dotenv()
@@ -37,7 +38,7 @@ APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(APP_DIR.parent / "data" / "signals.db")))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-app = FastAPI(title="Gold AI Assistant", version="0.6.0")
+app = FastAPI(title="YASS PRIME AI", version="0.7.0")
 LATEST = {"status": "waiting", "message": "لا توجد إشارات بعد", "updated": None}
 HISTORY = []
 MAX_HISTORY = 200
@@ -73,6 +74,18 @@ def init_db():
                 take_profit REAL NOT NULL, take_profit_1 REAL, timeframe TEXT NOT NULL,
                 reason TEXT NOT NULL, rr REAL NOT NULL,
                 updated TEXT NOT NULL, telegram INTEGER NOT NULL
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS gtc_structure_outbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                candle_at TEXT NOT NULL UNIQUE,
+                side TEXT NOT NULL,
+                confidence INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                sent INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                sent_at TEXT
             )
         """)
         conn.execute("""
@@ -438,6 +451,46 @@ def _signal_message(signal: Signal, rr: float, source: str):
     )
 
 
+def queue_gtc_structure_signal(market_data, candle_at):
+    """Queue one independent GTC Structure alert per closed M5 candle."""
+    try:
+        candidate = analyze_gtc_structure(market_data)
+        if not candidate:
+            return
+        message = format_gtc_signal(candidate)
+        with closing(_db()) as conn:
+            conn.execute("""
+                INSERT OR IGNORE INTO gtc_structure_outbox
+                (candle_at, side, confidence, message, created_at)
+                VALUES (?, ?, ?, ?, ?)
+            """, (
+                candle_at, candidate["side"], candidate["confidence"],
+                message, datetime.now(timezone.utc).isoformat(),
+            ))
+            conn.commit()
+    except Exception as exc:
+        # An independent school must never interrupt the existing signal engine.
+        print(f"GTC_STRUCTURE_WARNING {type(exc).__name__}: {str(exc)[:180]}", flush=True)
+
+
+def deliver_pending_gtc_structure():
+    with closing(_db()) as conn:
+        rows = conn.execute("""
+            SELECT id, message FROM gtc_structure_outbox
+            WHERE sent=0 ORDER BY id LIMIT 10
+        """).fetchall()
+    for signal_id, message in rows:
+        sent, note = telegram_send(message)
+        if sent:
+            with closing(_db()) as conn:
+                conn.execute("""
+                    UPDATE gtc_structure_outbox SET sent=1, sent_at=? WHERE id=?
+                """, (datetime.now(timezone.utc).isoformat(), signal_id))
+                conn.commit()
+        else:
+            print(f"GTC_STRUCTURE_DELIVERY_PENDING id={signal_id} reason={note[:160]}", flush=True)
+
+
 def persist_engine_result(
     candle_at: str,
     signal: Optional[Signal],
@@ -785,6 +838,13 @@ def run_engine_once():
     previous_candle = ENGINE_STATE.get("last_candle")
     market_data = fetch_market_data()
     candles = market_data["m5"]
+    # Independent GTC-style structure school; it does not vote in the 6-school gate.
+    try:
+        gtc_candle_at = datetime.fromtimestamp(candles[-2]["timestamp"], timezone.utc).isoformat()
+        queue_gtc_structure_signal(market_data, gtc_candle_at)
+        deliver_pending_gtc_structure()
+    except Exception as exc:
+        print(f"GTC_STRUCTURE_LOOP_WARNING {type(exc).__name__}: {str(exc)[:160]}", flush=True)
     try:
         from app.harmonic_ict import analyze as analyze_harmonic
         harmonic_diagnostic = analyze_harmonic(candles)
