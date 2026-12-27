@@ -489,7 +489,7 @@ def _higher_timeframe_bias(m30_bars, end_index):
             h4_bias = "SELL"
     return {"H1": h1_bias, "H4": h4_bias}
 
-def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, multi_timeframe_confirmation=False):
+def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none"):
     """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
@@ -500,11 +500,19 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
             i += 1
             continue
         side = result["side"]
-        if multi_timeframe_confirmation:
-            mtf = _higher_timeframe_bias(bars, i)
-            if mtf["H1"] != side or mtf["H4"] != side:
-                i += 1
-                continue
+        mtf = _higher_timeframe_bias(bars, i) if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
+        if mtf_mode == "H1" and mtf["H1"] != side:
+            i += 1
+            continue
+        if mtf_mode == "H4" and mtf["H4"] != side:
+            i += 1
+            continue
+        if mtf_mode == "both" and (mtf["H1"] != side or mtf["H4"] != side):
+            i += 1
+            continue
+        if mtf_mode == "soft" and mtf["H1"] == ("SELL" if side == "BUY" else "BUY") and mtf["H4"] == ("SELL" if side == "BUY" else "BUY"):
+            i += 1
+            continue
         entry = bars[i+1]["open"]
         risk = 1.25 * result["atr"]
         stop = entry-risk if side == "BUY" else entry+risk
@@ -535,7 +543,7 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
 
     stats = _backtest_stats(trades, len(bars), horizon, threshold)
     stats["enhanced_confirmation"] = enhanced_confirmation
-    stats["multi_timeframe_confirmation"] = multi_timeframe_confirmation
+    stats["mtf_mode"] = mtf_mode
     by_side = {}
     for side in ("BUY", "SELL"):
         side_trades = [t for t in trades if t["side"] == side]
@@ -720,7 +728,10 @@ async def telegram_webhook(request: Request):
             tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
             base = next(x for x in tests if x["min_score"] == MIN_SCORE)
             enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
-            mtf_test = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, multi_timeframe_confirmation=True)
+            mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1")
+            mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4")
+            mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both")
+            mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft")
             def pf_fmt(x):
                 return f"{x:.2f}" if x is not None else "—"
             def wr_fmt(x):
@@ -746,13 +757,12 @@ async def telegram_webhook(request: Request):
                 f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
                 "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
                 "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
-                "اختبار التأكيد متعدد الفريمات (النموذج المحسن + H1 + H4):\n"
-                f"الصفقات {mtf_test['trades']} | TP1 {mtf_test['wins']} | SL {mtf_test['losses']} | انتهاء {mtf_test['expired']}\n"
-                f"صافي {mtf_test['net_r']:+.2f}R | PF {pf_fmt(mtf_test['profit_factor'])} | DD {mtf_test['max_drawdown_r']:.2f}R\n"
-                f"BUY: {mtf_test['by_side']['BUY']['trades']} صفقة | {mtf_test['by_side']['BUY']['net_r']:+.2f}R | "
-                f"SELL: {mtf_test['by_side']['SELL']['trades']} صفقة | {mtf_test['by_side']['SELL']['net_r']:+.2f}R\n"
-                "H1: EMA20/EMA50؛ H4: EMA20 وميله. لا تُقبل الصفقة إلا إذا اتفق الفريمان مع اتجاهها. "
-                "تم بناء الفريمات من شموع M30 المكتملة فقط، دون استخدام بيانات مستقبلية.\n"
+                "مقارنة توافق الفريمات على النموذج المحسن (اختبارات منفصلة):\n"
+                f"H1 فقط: {mtf_h1['trades']} صفقة | {mtf_h1['net_r']:+.2f}R | PF {pf_fmt(mtf_h1['profit_factor'])} | DD {mtf_h1['max_drawdown_r']:.2f}R | BUY {mtf_h1['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h1['by_side']['SELL']['net_r']:+.2f}R\n"
+                f"H4 فقط: {mtf_h4['trades']} صفقة | {mtf_h4['net_r']:+.2f}R | PF {pf_fmt(mtf_h4['profit_factor'])} | DD {mtf_h4['max_drawdown_r']:.2f}R | BUY {mtf_h4['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h4['by_side']['SELL']['net_r']:+.2f}R\n"
+                f"H1 + H4 إلزامي: {mtf_both['trades']} صفقة | {mtf_both['net_r']:+.2f}R | PF {pf_fmt(mtf_both['profit_factor'])} | DD {mtf_both['max_drawdown_r']:.2f}R | BUY {mtf_both['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_both['by_side']['SELL']['net_r']:+.2f}R\n"
+                f"H1/H4 مرن (يرفض فقط عند تعارضهما مع الصفقة معاً): {mtf_soft['trades']} صفقة | {mtf_soft['net_r']:+.2f}R | PF {pf_fmt(mtf_soft['profit_factor'])} | DD {mtf_soft['max_drawdown_r']:.2f}R | BUY {mtf_soft['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_soft['by_side']['SELL']['net_r']:+.2f}R\n"
+                "H1: EMA20/EMA50؛ H4: EMA20 وميله. بُنيت الفريمات من شموع M30 المكتملة فقط، دون بيانات مستقبلية.\n"
                 "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
                 "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
                 "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
