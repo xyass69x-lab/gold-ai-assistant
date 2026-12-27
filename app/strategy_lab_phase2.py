@@ -117,3 +117,67 @@ def run_phase2_grid(bars, cost_r=COST_R):
         ), reverse=True)
         results[strategy] = {"name": meta["name"], "variants": variants}
     return results
+
+
+def run_asian_latest_completed_day(bars, cost_r=0.05):
+    """Test the selected Asian setup on the latest fully completed UTC trading day.
+
+    Prior bars are retained only for indicators/range construction. Signals are
+    counted only on the target date; exits are forcibly bounded to that date.
+    """
+    from datetime import datetime, timezone
+    if len(bars) < MIN_BARS + 50:
+        raise ValueError("بيانات الشموع السابقة غير كافية لبناء المؤشرات")
+    today_utc = datetime.now(timezone.utc).date()
+    by_date = {}
+    for idx, bar in enumerate(bars):
+        day = datetime.fromtimestamp(bar["timestamp"], timezone.utc).date()
+        by_date.setdefault(day, []).append(idx)
+    candidates = []
+    for day, indices in by_date.items():
+        if day >= today_utc:
+            continue
+        day_bars = [bars[k] for k in indices]
+        hours = [datetime.fromtimestamp(x["timestamp"], timezone.utc).hour for x in day_bars]
+        # Require a completed session-day with Asian range, breakout window,
+        # and substantial later-day coverage; skip weekends/holiday fragments.
+        if len(indices) >= 30 and max(hours) >= 20 and any(7 <= h < 13 for h in hours):
+            candidates.append((day, indices))
+    if not candidates:
+        raise ValueError("لم أجد يوماً تداولياً مكتملاً مناسباً في البيانات المتاحة")
+    day, indices = max(candidates, key=lambda x: x[0])
+    day_start, day_end = indices[0], indices[-1]
+    signals = _signals(bars[:day_end+1], "asian")
+    rows = []
+    details = []
+    i = day_start
+    while i < day_end:
+        sig = signals[i] if i < len(signals) else None
+        if not sig:
+            i += 1
+            continue
+        entry_i = i + 1
+        if entry_i > day_end:
+            break
+        entry = bars[entry_i]["open"]
+        risk = 1.2 * sig["atr"]
+        if risk <= 0:
+            i += 1
+            continue
+        net, exit_i, outcome, tp1_hit = _simulate_variant(
+            bars[:day_end+1], entry_i, sig["side"], entry, risk, 1.5, 2.5, cost_r
+        )
+        rows.append({"r": net, "side": sig["side"], "exit": outcome, "tp1_hit": tp1_hit})
+        details.append({
+            "side": sig["side"], "entry_time": datetime.fromtimestamp(
+                bars[entry_i]["timestamp"], timezone.utc).strftime("%H:%M"),
+            "exit_time": datetime.fromtimestamp(
+                bars[exit_i]["timestamp"], timezone.utc).strftime("%H:%M"),
+            "outcome": outcome, "tp1_hit": tp1_hit, "net_r": net
+        })
+        i = exit_i + 1
+    stats = _stats(rows)
+    stats.update({"date": day.isoformat(), "bars": len(indices), "details": details,
+                  "filter": "base", "stop": "atr_1.2", "tp1_r": 1.5,
+                  "timezone": "UTC"})
+    return stats
