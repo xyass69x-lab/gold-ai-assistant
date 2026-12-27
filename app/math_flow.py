@@ -626,7 +626,7 @@ async def telegram_webhook(request: Request):
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
     elif cmd == "/backtest":
         try:
-            history_bars = fetch_bars(force=True)
+            history_bars = fetch_bars()
             thresholds = [65, 70, 75, 78, 82]
             tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
             base = next(x for x in tests if x["min_score"] == MIN_SCORE)
