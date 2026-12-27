@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
+from app.strategy_lab_phase2 import run_phase2_grid
 
 load_dotenv()
 
@@ -800,6 +801,42 @@ def run_backtest_job(chat_id):
         pass
 
 
+def run_phase2_job(chat_id):
+    """Run isolated research variants; never changes the live signal engine."""
+    try:
+        bars = fetch_backtest_bars()
+        results = run_phase2_grid(bars, cost_r=0.05)
+        lines = [
+            "🧪 YASS MATH FLOW — المرحلة الثانية / تجارب مستقلة",
+            f"العينة: {len(bars)} شمعة M30 | تدريب زمني 70% / خارج العينة 30%",
+            "الاختبارات: فلتر أساسي/تأكيد أقوى × وقف baseline/ATR 1.2/ATR 1.5 × TP1 عند 1R/1.5R/2R.",
+            "TP2 ثابت عند 2.5R | إغلاق 50% عند TP1 ثم حماية التعادل | تكلفة 0.05R.",
+            "أفضل 3 إعدادات لكل استراتيجية حسب صافي R خارج العينة:",
+            ""
+        ]
+        for key in ("structural", "asian", "vwap_ema"):
+            item = results[key]
+            lines.append(item["name"])
+            for rank, variant in enumerate(item["variants"][:3], 1):
+                full, oos = variant["full"], variant["out_of_sample"]
+                pf = oos["profit_factor"]
+                pf_text = f"{pf:.2f}" if pf is not None else "—"
+                lines.append(
+                    f"{rank}) فلتر {variant['filter']} | SL {variant['stop']} | TP1 {variant['tp1_r']:.1f}R "
+                    f"— OOS: {oos['trades']} صفقة، نجاح {oos['wins']}، خسارة {oos['losses']}، "
+                    f"مستبعد {oos['excluded_no_tp1']}، صافي {oos['net_r']:+.2f}R، PF {pf_text}، "
+                    f"DD {oos['max_drawdown_r']:.2f}R | كامل: {full['net_r']:+.2f}R"
+                )
+            lines.append("")
+        lines.append("تنبيه: نتائج بحثية OHLC وليست اعتماداً للتداول. إعدادات OOS ذات العينات الصغيرة لا تعد دليلاً كافياً. محرك الإشارات الحي لم يتغير.")
+        send(chat_id, "\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "تعذر إكمال المرحلة الثانية: " + str(e)[:180])
+        except Exception:
+            pass
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     expected = hashlib.sha256(BOT_TOKEN.encode()).hexdigest() if BOT_TOKEN else ""
@@ -825,6 +862,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
+            "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -882,6 +920,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/backtest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
+    elif cmd == "/lab2":
+        background_tasks.add_task(run_phase2_job, chat_id)
+        reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
     elif cmd == "/testalert":
         try:
             tg("sendMessage",{"chat_id":chat_id,"text":f"🧪 اختبار اتصال {APP_NAME}\nهذه رسالة اختبار وليست توصية تداول."})
