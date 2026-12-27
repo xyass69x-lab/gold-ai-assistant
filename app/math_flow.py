@@ -105,6 +105,44 @@ def atr(bars, period=14):
     return out
 
 
+def fetch_backtest_bars():
+    """Fetch a longer, isolated historical sample for diagnostics; live engine keeps fetch_bars()."""
+    global COOLDOWN_UNTIL
+    if time.time() < COOLDOWN_UNTIL:
+        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
+    if not TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
+    try:
+        r = requests.get(API_URL, params={"symbol":"XAU/USD","interval":"30min",
+            "outputsize":5000,"timezone":"UTC","apikey":TWELVE_KEY}, timeout=45)
+        if r.status_code == 429:
+            COOLDOWN_UNTIL = time.time() + 1800
+            raise RuntimeError("Twelve Data أعاد 429؛ إيقاف الطلبات لمدة 30 دقيقة لتجنب زيادة الضغط")
+        r.raise_for_status()
+        payload = r.json()
+    except requests.RequestException as e:
+        raise RuntimeError(f"تعذر جلب تاريخ XAU/USD للاختبار: {str(e)[:180]}")
+    if payload.get("status") == "error" or "values" not in payload:
+        raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير عينة تاريخية موسعة"))[:180])
+    bars = []
+    now = int(time.time())
+    for x in payload["values"]:
+        try:
+            o, h, l, c = [float(x[k]) for k in ("open", "high", "low", "close")]
+            if min(o, h, l, c) <= 0 or h < max(o, l, c) or l > min(o, h, c):
+                continue
+            ts = parse_time(x["datetime"])
+            if ts + 1800 <= now:
+                bars.append({"timestamp": ts, "open": o, "high": h, "low": l, "close": c})
+        except (KeyError, TypeError, ValueError):
+            continue
+    bars.sort(key=lambda x: x["timestamp"])
+    bars = list({b["timestamp"]: b for b in bars}.values())
+    if len(bars) < MIN_BARS:
+        raise RuntimeError(f"البيانات التاريخية المتاحة غير كافية: {len(bars)} شمعة مغلقة")
+    return bars
+
+
 def fetch_bars(force=False):
     global COOLDOWN_UNTIL
     now = time.time()
@@ -723,7 +761,7 @@ async def telegram_webhook(request: Request):
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
     elif cmd == "/backtest":
         try:
-            history_bars = fetch_bars()
+            history_bars = fetch_backtest_bars()
             thresholds = [65, 70, 75, 78, 82]
             tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
             base = next(x for x in tests if x["min_score"] == MIN_SCORE)
@@ -742,7 +780,7 @@ async def telegram_webhook(request: Request):
                 for x in tests
             )
             reply = (
-                "🧪 تشخيص YASS MATH FLOW — M30\n"
+                "🧪 تشخيص YASS MATH FLOW — M30 (عينة تاريخية موسعة)\n"
                 f"العينة: {base['sample_bars']} شمعة مغلقة | الصفقات عند حد {MIN_SCORE}: {base['trades']}\n"
                 f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
                 f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
