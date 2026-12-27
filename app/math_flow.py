@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
-from app.strategy_lab_phase2 import run_phase2_grid
+from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day
 
 load_dotenv()
 
@@ -802,6 +802,42 @@ def run_backtest_job(chat_id):
         pass
 
 
+def run_asian_day_job(chat_id):
+    """Run a one-day Asian Range test without touching the live signal engine."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_asian_latest_completed_day(bars, cost_r=0.05)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        lines = [
+            "🧪 YASS MATH FLOW — اختبار Asian Range ليوم واحد",
+            f"اليوم المختبر: {result['date']} (UTC) | شموع M30: {result['bars']}",
+            "الإعداد: Base | وقف ATR 1.2 | TP1 1.5R | TP2 2.5R",
+            "إغلاق 50% عند TP1 ثم حماية التعادل | تكلفة 0.05R",
+            f"الصفقات: {result['trades']} | نجاح TP1: {result['wins']} | خسارة قبل TP1: {result['losses']} | مستبعدة: {result['excluded_no_tp1']}",
+            f"صافي النتيجة: {result['net_r']:+.2f}R | PF: {pf_text} | DD: {result['max_drawdown_r']:.2f}R",
+            f"شراء: {result['buy']} | بيع: {result['sell']}",
+            "",
+            "تفاصيل الصفقات:"
+        ]
+        if result["details"]:
+            for n, trade in enumerate(result["details"], 1):
+                status = "نجاح TP1" if trade["tp1_hit"] else ("خسارة SL" if trade["outcome"] == "SL" else "لم يصل TP1")
+                lines.append(
+                    f"{n}) {trade['side']} {trade['entry_time']}–{trade['exit_time']} UTC | "
+                    f"{status} | {trade['net_r']:+.2f}R"
+                )
+        else:
+            lines.append("لم تظهر أي إشارة مطابقة للإعداد في هذا اليوم.")
+        lines.append("ملاحظة: الاختبار محاكاة OHLC، والصفقات محصورة داخل اليوم المختار. لا يغيّر محرك الإشارات الحي.")
+        send(chat_id, "\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "تعذر إكمال اختبار اليوم الواحد: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 def run_phase2_job(chat_id):
     """Run isolated research variants; never changes the live signal engine."""
     try:
@@ -921,6 +957,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/backtest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
+    elif cmd == "/asian_day":
+        background_tasks.add_task(run_asian_day_job, chat_id)
+        reply = "بدأ اختبار Asian Range على آخر يوم تداول مكتمل 🧪\nسأرسل عدد الصفقات والنتائج وتفاصيل كل صفقة هنا."
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
