@@ -765,16 +765,16 @@ def run_backtest_job(chat_id):
         def wr_fmt(x):
             return f"{x:.1f}%" if x is not None else "—"
         reply = (
-            "🧪 اختبار YASS MATH FLOW — Integrated Quant Engine / M30\\n"
-            f"النموذج: {result['model']}\\n"
-            f"العينة: {result['bars']} شمعة مغلقة\\n"
-            f"الصفقات: {overall['trades']} | موجبة: {overall['wins']} | سالبة: {overall['losses']} | خروج زمني: {overall['time_exits']}\\n"
-            f"نسبة النتائج الموجبة/السالبة: {wr_fmt(overall['win_rate'])}\\n"
-            f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\\n\\n"
-            f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\\n"
-            f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\\n\\n"
+            "🧪 اختبار YASS MATH FLOW — Integrated Quant Engine / M30\n"
+            f"النموذج: {result['model']}\n"
+            f"العينة: {result['bars']} شمعة مغلقة\n"
+            f"الصفقات: {overall['trades']} | موجبة: {overall['wins']} | سالبة: {overall['losses']} | خروج زمني: {overall['time_exits']}\n"
+            f"نسبة النتائج الموجبة/السالبة: {wr_fmt(overall['win_rate'])}\n"
+            f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\n\n"
+            f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\n"
+            f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\n\n"
             "الدخول من افتتاح الشمعة التالية. احتساب محافظ عند لمس الوقف والهدف في الشمعة نفسها. "
-            "التكلفة المفترضة 0.05R لكل صفقة.\\n"
+            "التكلفة المفترضة 0.05R لكل صفقة.\n"
             "تنبيه: السيولة والبنية مستنتجة من OHLC؛ لا تتوفر بيانات دفتر أوامر أو تدفق مؤسسي أو سبريد تاريخي."
         )
     except Exception as e:
