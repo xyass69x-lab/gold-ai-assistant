@@ -714,6 +714,7 @@ async def setup_telegram():
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
         {"command":"backtest","description":"اختبار تاريخي للمعادلات"},
+        {"command":"lab2","description":"تجارب المرحلة الثانية للفلاتر والوقف والأهداف"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
     try:
