@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
-from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day
+from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week
 
 load_dotenv()
 
@@ -838,6 +838,54 @@ def run_asian_day_job(chat_id, target_date=None):
             pass
 
 
+
+def run_asian_week_job(chat_id):
+    """Run the fixed prior-week Asian Range research test without touching live signals."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_asian_week(bars, start_date="2026-12-14", end_date="2026-12-18", cost_r=0.05)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        lines = [
+            "🧪 YASS MATH FLOW — اختبار Asian Range لأسبوع كامل",
+            "الفترة: 14–18 ديسمبر 2026 (UTC) | M30",
+            "الإعداد: Base | وقف ATR 1.2 | TP1 1.5R | TP2 2.5R",
+            "إغلاق 50% عند TP1 ثم حماية التعادل | تكلفة 0.05R", "",
+            "النتائج اليومية:"
+        ]
+        for day in result["daily"]:
+            day_pf = day["profit_factor"]
+            day_pf_text = f"{day_pf:.2f}" if day_pf is not None else "—"
+            lines.append(
+                f"{day['date']}: {day['trades']} صفقة | TP1 {day['wins']} | "
+                f"خسارة قبل TP1 {day['losses']} | صافي {day['net_r']:+.2f}R | PF {day_pf_text}"
+            )
+            for trade in day["details"]:
+                status = "نجاح TP1" if trade["tp1_hit"] else (
+                    "خسارة SL" if trade["outcome"] == "SL" else "لم يصل TP1"
+                )
+                lines.append(
+                    f"  • {trade['side']} {trade['entry_time']}–{trade['exit_time']} UTC "
+                    f"| {status} | {trade['net_r']:+.2f}R"
+                )
+        if result["missing_days"]:
+            lines.extend(["", "أيام لم تتوفر لها بيانات كاملة: " + ", ".join(result["missing_days"])])
+        lines.extend([
+            "", f"الإجمالي: {result['trades']} صفقة | نجاح TP1 {result['wins']} | "
+            f"خسارة قبل TP1 {result['losses']} | مستبعدة {result['excluded_no_tp1']}",
+            f"صافي النتيجة: {result['net_r']:+.2f}R | PF {pf_text} | DD {result['max_drawdown_r']:.2f}R",
+            f"شراء {result['buy']} | بيع {result['sell']} | شموع M30 {result['bars_total']}",
+            "ملاحظة: محاكاة OHLC، وكل صفقة وخروجها محصوران داخل يوم التداول. لا يغيّر محرك الإشارات الحي."
+        ])
+        reply = "\n".join(lines)
+    except Exception as e:
+        reply = "تعذر إكمال اختبار الأسبوع: " + str(e)[:200]
+    try:
+        send(chat_id, reply)
+    except Exception:
+        pass
+
+
 def run_phase2_job(chat_id):
     """Run isolated research variants; never changes the live signal engine."""
     try:
@@ -901,6 +949,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
+            "/asian_week — اختبار أسبوع 14–18 ديسمبر 2026\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -972,6 +1021,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
                 reply = f"بدأ اختبار Asian Range للتاريخ {parts[1]} (UTC) 🧪\nسأرسل التقرير عند اكتماله."
         else:
             reply = "استخدم: /asian_day أو /asian_day YYYY-MM-DD"
+    elif cmd == "/asian_week":
+        background_tasks.add_task(run_asian_week_job, chat_id)
+        reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
