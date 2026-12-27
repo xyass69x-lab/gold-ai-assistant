@@ -1,6 +1,6 @@
 import unittest
 
-from app.quant_engine import analyze, atr, ema, run_quant_backtest
+from app.quant_engine import analyze, atr, ema, run_quant_backtest, run_quant_diagnostics
 
 
 class QuantEngineTests(unittest.TestCase):
@@ -35,6 +35,12 @@ class QuantEngineTests(unittest.TestCase):
         self.assertIn("profit_factor",result)
         self.assertIn("max_drawdown_r",result)
         self.assertIn("by_side",result)
+
+    def test_diagnostics_reports_thresholds_and_walk_forward(self):
+        result=run_quant_diagnostics(self._bars(330))
+        self.assertIn("score_ge_78",result["counts"])
+        self.assertEqual(set(result["threshold_sweep"]), {"65","70","75","78"})
+        self.assertIn("out_sample_trades",result["walk_forward"])
 
 
 if __name__ == "__main__":
