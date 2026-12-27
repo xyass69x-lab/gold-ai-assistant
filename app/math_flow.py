@@ -155,7 +155,7 @@ def fetch_bars(force=False):
 
 
 def analyze(bars):
-    closes = [b["close"] for b in bars]
+    closes = [x["close"] for x in bars]
     e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
     rs, av = rsi(closes), atr(bars)
     i = len(bars) - 1
@@ -171,26 +171,82 @@ def analyze(bars):
     close_location = (b["close"] - b["low"]) / rng
     upper_wick = (b["high"] - max(b["open"], b["close"])) / rng
     lower_wick = (min(b["open"], b["close"]) - b["low"]) / rng
+    candle_pressure = 100 * (2 * close_location - 1)
 
     returns = [abs(closes[j] - closes[j-1]) for j in range(max(1, i-19), i+1)]
     path = sum(returns) or 1e-9
     efficiency = abs(closes[i] - closes[max(0, i-20)]) / path
-    recent_atr = av[max(0, i-20):i]
+    recent_atr = [x for x in av[max(0, i-20):i] if x is not None]
     atr_ratio = av[i] / max(1e-9, sum(recent_atr) / max(1, len(recent_atr)))
 
-    up = closes[i] > e200[i] and e20[i] > e50[i] > e200[i] and e200[i] > e200[i-10]
-    down = closes[i] < e200[i] and e20[i] < e50[i] < e200[i] and e200[i] < e200[i-10]
-    side = "BUY" if up else ("SELL" if down else None)
+    # Independent directional evidence: neither direction requires a perfect EMA stack.
+    trend_buy = 0
+    trend_sell = 0
+    trend_buy += 10 if closes[i] > e200[i] else 0
+    trend_buy += 7 if e20[i] > e50[i] else 0
+    trend_buy += 5 if e50[i] > e200[i] else 0
+    trend_buy += 3 if e200[i] > e200[i-10] else 0
+    trend_sell += 10 if closes[i] < e200[i] else 0
+    trend_sell += 7 if e20[i] < e50[i] else 0
+    trend_sell += 5 if e50[i] < e200[i] else 0
+    trend_sell += 3 if e200[i] < e200[i-10] else 0
 
-    # Liquidity sweep proxy: wick runs beyond the previous 20-bar extreme,
-    # then the candle closes back inside. This is OHLC-derived, not order-book data.
     sweep_high = b["high"] > prev_high and b["close"] < prev_high
     sweep_low = b["low"] < prev_low and b["close"] > prev_low
     breakout_up = b["close"] > prev_high
     breakout_down = b["close"] < prev_low
+    pullback_buy = b["low"] <= e20[i] + .15*av[i] and b["close"] > e20[i]
+    pullback_sell = b["high"] >= e20[i] - .15*av[i] and b["close"] < e20[i]
+    bullish_candle = b["close"] > b["open"] and close_location >= .60
+    bearish_candle = b["close"] < b["open"] and close_location <= .40
+    strong_bull = bullish_candle and body_ratio >= .35
+    strong_bear = bearish_candle and body_ratio >= .35
 
-    # Spot XAU/USD volume is often absent. Use real volume only when the feed supplies it;
-    # otherwise expose a candle-pressure proxy and never label it true CVD/volume delta.
+    # RSI is a graded input. Extreme readings can support reversal only when price confirms it.
+    rsi_now = rs[i]
+    rsi_prev = rs[i-1] if i > 0 and rs[i-1] is not None else rsi_now
+    rsi_rising = rsi_now > rsi_prev
+    rsi_falling = rsi_now < rsi_prev
+    if 50 <= rsi_now <= 70:
+        rsi_buy_points = 15
+    elif 40 <= rsi_now < 50:
+        rsi_buy_points = 11
+    elif 30 <= rsi_now < 40:
+        rsi_buy_points = 8
+    elif rsi_now < 30 and rsi_rising:
+        rsi_buy_points = 11
+    elif rsi_now < 30:
+        rsi_buy_points = 5
+    elif 70 < rsi_now <= 80:
+        rsi_buy_points = 6
+    else:
+        rsi_buy_points = 2
+
+    if 30 <= rsi_now <= 50:
+        rsi_sell_points = 15
+    elif 50 < rsi_now <= 60:
+        rsi_sell_points = 11
+    elif 60 < rsi_now < 70:
+        rsi_sell_points = 8
+    elif rsi_now > 70 and rsi_falling:
+        rsi_sell_points = 11
+    elif rsi_now > 70:
+        rsi_sell_points = 5
+    elif 20 <= rsi_now < 30:
+        rsi_sell_points = 6
+    else:
+        rsi_sell_points = 2
+
+    # Candle-pressure proxy is based on OHLC location, not exchange aggressor-side data.
+    buy_pressure_points = 10 if candle_pressure >= 50 else (7 if candle_pressure >= 20 else (4 if candle_pressure > 0 else 0))
+    sell_pressure_points = 10 if candle_pressure <= -50 else (7 if candle_pressure <= -20 else (4 if candle_pressure < 0 else 0))
+    buy_structure_points = 20 if breakout_up else (14 if pullback_buy else (12 if sweep_low else 0))
+    sell_structure_points = 20 if breakout_down else (14 if pullback_sell else (12 if sweep_high else 0))
+    candle_buy_points = 15 if strong_bull else (9 if bullish_candle else 0)
+    candle_sell_points = 15 if strong_bear else (9 if bearish_candle else 0)
+    efficiency_points = 10 if efficiency >= .50 else (7 if efficiency >= .35 else (4 if efficiency >= .22 else 0))
+    volatility_points = 5 if .65 <= atr_ratio <= 2.0 else (2 if atr_ratio <= 2.8 else 0)
+
     volumes = [x.get("volume") for x in bars]
     valid_volumes = [v for v in volumes[max(0, i-20):i+1] if isinstance(v, (int, float)) and v > 0]
     volume_available = len(valid_volumes) >= 10
@@ -205,110 +261,79 @@ def analyze(bars):
         for candle in bars[max(0, i-19):i+1]:
             v = candle.get("volume")
             if isinstance(v, (int, float)) and v > 0:
-                signed.append(v * (2 * ((candle["close"]-candle["low"]) /
-                               max(1e-9, candle["high"]-candle["low"])) - 1))
-        total_v = sum(c.get("volume", 0) for c in bars[max(0, i-19):i+1]
-                      if isinstance(c.get("volume"), (int, float)) and c.get("volume", 0) > 0)
+                loc = (candle["close"]-candle["low"]) / max(1e-9, candle["high"]-candle["low"])
+                signed.append(v * (2*loc-1))
+        total_v = sum(x.get("volume", 0) for x in bars[max(0, i-19):i+1]
+                      if isinstance(x.get("volume"), (int, float)) and x.get("volume", 0) > 0)
         if total_v > 0:
             volume_pressure = 100 * sum(signed) / total_v
 
-    candle_pressure = 100 * (2 * close_location - 1)
-    momentum_buy = 52 <= rs[i] <= 69
-    momentum_sell = 31 <= rs[i] <= 48
-    momentum_ok = momentum_buy if side == "BUY" else (momentum_sell if side == "SELL" else False)
+    buy_score = trend_buy + rsi_buy_points + buy_pressure_points + buy_structure_points + candle_buy_points + efficiency_points + volatility_points
+    sell_score = trend_sell + rsi_sell_points + sell_pressure_points + sell_structure_points + candle_sell_points + efficiency_points + volatility_points
+    buy_score = min(100, buy_score)
+    sell_score = min(100, sell_score)
 
-    # RSI is a graded evidence factor, never a standalone entry veto.
-    # Extreme readings may add context or a modest caution, but do not block a setup.
-    if side == "BUY":
-        if 50 <= rs[i] <= 70:
-            rsi_points = 10
-        elif 40 <= rs[i] < 50:
-            rsi_points = 7
-        elif 70 < rs[i] <= 80:
-            rsi_points = 5
-        elif rs[i] <= 15:
-            rsi_points = 2
-        elif 15 < rs[i] < 40:
-            rsi_points = 3
-        else:
-            rsi_points = -4
-    elif side == "SELL":
-        if 30 <= rs[i] <= 50:
-            rsi_points = 10
-        elif 50 < rs[i] <= 60:
-            rsi_points = 7
-        elif 20 <= rs[i] < 30:
-            rsi_points = 5
-        elif rs[i] >= 85:
-            rsi_points = 2
-        elif 60 < rs[i] < 85:
-            rsi_points = 3
-        else:
-            rsi_points = -4
+    # Volume evidence is optional and modestly adjusts the directional score only when present.
+    if volume_ratio is not None and volume_ratio >= 1.2 and volume_pressure is not None:
+        if volume_pressure > 15:
+            buy_score = min(100, buy_score + 3)
+        elif volume_pressure < -15:
+            sell_score = min(100, sell_score + 3)
+
+    if buy_score > sell_score:
+        candidate_side, score = "BUY", buy_score
+    elif sell_score > buy_score:
+        candidate_side, score = "SELL", sell_score
     else:
-        rsi_points = 0
-    if rs[i] <= 15:
-        rsi_protection = "تشبع بيع حاد؛ يُحتسب كعامل سياقي ولا يحظر التوصية"
-    elif rs[i] >= 85:
-        rsi_protection = "تشبع شراء حاد؛ يُحتسب كعامل سياقي ولا يحظر التوصية"
-    elif rs[i] <= 20:
-        rsi_protection = "تشبع بيع؛ يؤثر في التقييم فقط"
-    elif rs[i] >= 80:
-        rsi_protection = "تشبع شراء؛ يؤثر في التقييم فقط"
+        candidate_side, score = None, buy_score
+
+    # Require price confirmation, but permit either continuation or a confirmed sweep reversal.
+    buy_trigger = (breakout_up or pullback_buy or (sweep_low and bullish_candle))
+    sell_trigger = (breakout_down or pullback_sell or (sweep_high and bearish_candle))
+    buy_ready = buy_score >= MIN_SCORE and buy_trigger and bullish_candle
+    sell_ready = sell_score >= MIN_SCORE and sell_trigger and bearish_candle
+    side = "BUY" if buy_ready and (not sell_ready or buy_score > sell_score) else (
+        "SELL" if sell_ready and (not buy_ready or sell_score > buy_score) else None)
+
+    if rsi_now <= 15:
+        rsi_context = "تشبع بيع حاد؛ يرفع/يخفض نقاط الاتجاه حسب التأكيد ولا يحظر التوصية"
+    elif rsi_now >= 85:
+        rsi_context = "تشبع شراء حاد؛ يرفع/يخفض نقاط الاتجاه حسب التأكيد ولا يحظر التوصية"
+    elif rsi_now <= 30:
+        rsi_context = "تشبع بيع؛ عامل تقييم فقط"
+    elif rsi_now >= 70:
+        rsi_context = "تشبع شراء؛ عامل تقييم فقط"
     else:
-        rsi_protection = "قراءة طبيعية؛ تدخل ضمن التقييم الرياضي"
-    pullback_buy = b["low"] <= e20[i] + .15*av[i] and b["close"] > e20[i]
-    pullback_sell = b["high"] >= e20[i] - .15*av[i] and b["close"] < e20[i]
-    pullback = pullback_buy if side == "BUY" else (pullback_sell if side == "SELL" else False)
-    breakout = breakout_up if side == "BUY" else (breakout_down if side == "SELL" else False)
-    candle_ok = (b["close"] > b["open"] and close_location >= .68) if side == "BUY" else (
-        b["close"] < b["open"] and close_location <= .32) if side == "SELL" else False
+        rsi_context = "طبيعي؛ ضمن التقييم الرياضي"
 
     factors = {
-        "trend": "صاعد متناسق" if up else ("هابط متناسق" if down else "غير متوافق"),
+        "trend": "صاعد جزئياً" if trend_buy > trend_sell else ("هابط جزئياً" if trend_sell > trend_buy else "متوازن"),
         "price_vs_ema200": "فوق" if closes[i] > e200[i] else "تحت",
-        "ema20": round(e20[i], 3), "ema50": round(e50[i], 3),
-        "ema200": round(e200[i], 3), "rsi": round(rs[i], 1),
-        "extreme_rsi_protection": rsi_protection,
-        "rsi_score": rsi_points,
+        "ema20": round(e20[i], 3), "ema50": round(e50[i], 3), "ema200": round(e200[i], 3),
+        "rsi": round(rsi_now, 1), "rsi_context": rsi_context,
+        "rsi_buy_points": rsi_buy_points, "rsi_sell_points": rsi_sell_points,
         "rsi_policy": "عامل تقييم فقط؛ لا يحظر الدخول منفرداً",
-        "momentum": "مؤيد للشراء" if momentum_buy else ("مؤيد للبيع" if momentum_sell else "محايد"),
+        "momentum": "صاعد" if rsi_rising else ("هابط" if rsi_falling else "محايد"),
         "atr": round(av[i], 3), "volatility_ratio": round(atr_ratio, 2),
         "candle_pressure_proxy": round(candle_pressure, 1),
-        "body_ratio": round(body_ratio, 2),
-        "upper_wick_pct": round(upper_wick*100, 1),
-        "lower_wick_pct": round(lower_wick*100, 1),
-        "efficiency": round(efficiency, 2),
+        "body_ratio": round(body_ratio, 2), "upper_wick_pct": round(upper_wick*100, 1),
+        "lower_wick_pct": round(lower_wick*100, 1), "efficiency": round(efficiency, 2),
         "liquidity_sweep": "سحب سيولة أعلى القمم" if sweep_high else (
             "سحب سيولة أسفل القيعان" if sweep_low else "لا يوجد سحب واضح"),
         "structure": "اختراق صاعد" if breakout_up else ("اختراق هابط" if breakout_down else (
             "ارتداد EMA20 صاعد" if pullback_buy else ("ارتداد EMA20 هابط" if pullback_sell else "لا يوجد تأكيد"))),
+        "buy_score": buy_score, "sell_score": sell_score,
+        "buy_setup": "مؤكد سعرياً" if buy_trigger and bullish_candle else "ينتظر تأكيداً سعرياً",
+        "sell_setup": "مؤكد سعرياً" if sell_trigger and bearish_candle else "ينتظر تأكيداً سعرياً",
+        "selected_side": side or "لا يوجد؛ لم تكتمل شروط الجودة",
+        "signal_filter": "اجتاز التقييم الرياضي" if side else "ينتظر اكتمال الدرجة والتأكيد السعري",
         "volume_data": "متاحة من المصدر" if volume_available else "غير متاحة؛ ضغط الشمعة بديل تقريبي فقط",
         "relative_volume": round(volume_ratio, 2) if volume_ratio is not None else None,
         "volume_pressure": round(volume_pressure, 1) if volume_pressure is not None else None,
     }
-
-    if side is None:
-        return {"side": None, "candidate_side": None, "score": 0, "price": closes[i],
-                "atr": av[i], "factors": factors,
-                "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
-
-    score = 25
-    score += rsi_points
-    score += 20 if breakout else (14 if pullback else 0)
-    score += 15 if candle_ok and body_ratio >= .45 else (7 if candle_ok else 0)
-    score += 10 if efficiency >= .35 else (5 if efficiency >= .22 else 0)
-    score += 5 if .75 <= atr_ratio <= 1.8 else 0
-    score += 10 if momentum_ok else 0
-    # A sweep against the trend is a caution, not a bullish/bearish order-flow signal.
-    sweep_against = sweep_high if side == "BUY" else sweep_low
-    if sweep_against:
-        score -= 8
-    factors["trend_alignment"] = "مكتمل"
-    factors["signal_filter"] = "اجتاز التقييم الرياضي" if score >= MIN_SCORE and (breakout or pullback) and candle_ok and not sweep_against else "لم يصل إلى حد الجودة المطلوب"
-    signal_side = side if score >= MIN_SCORE and (breakout or pullback) and candle_ok and not sweep_against else None
-    return {"side": signal_side, "candidate_side": side, "score": max(0, min(100, score)),
-            "price": closes[i], "atr": av[i], "factors": factors,
+    return {"side": side, "candidate_side": candidate_side, "score": score,
+            "buy_score": buy_score, "sell_score": sell_score, "price": closes[i],
+            "atr": av[i], "factors": factors,
             "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
 
 def tg(method, data=None):
@@ -498,8 +523,12 @@ async def telegram_webhook(request: Request):
         labels = {
             "trend":"الاتجاه العام", "price_vs_ema200":"السعر مقابل EMA200",
             "ema20":"EMA20", "ema50":"EMA50", "ema200":"EMA200", "rsi":"RSI",
-            "extreme_rsi_protection":"تفسير RSI", "rsi_score":"نقاط RSI ضمن التقييم",
-            "rsi_policy":"سياسة RSI", "momentum":"الزخم", "atr":"متوسط المدى الحقيقي ATR",
+            "rsi_context":"تفسير RSI", "rsi_buy_points":"نقاط RSI للشراء",
+            "rsi_sell_points":"نقاط RSI للبيع", "rsi_policy":"سياسة RSI",
+            "buy_score":"التقييم الرياضي للشراء", "sell_score":"التقييم الرياضي للبيع",
+            "buy_setup":"تأكيد إعداد الشراء", "sell_setup":"تأكيد إعداد البيع",
+            "selected_side":"الاتجاه المختار", "signal_filter":"حالة التوصية",
+            "momentum":"اتجاه زخم RSI", "atr":"متوسط المدى الحقيقي ATR",
             "volatility_ratio":"نسبة التذبذب", "candle_pressure_proxy":"ضغط الشمعة التقريبي",
             "body_ratio":"قوة جسم الشمعة", "upper_wick_pct":"الذيل العلوي %",
             "lower_wick_pct":"الذيل السفلي %", "efficiency":"كفاءة الحركة",
