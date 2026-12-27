@@ -962,14 +962,14 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         parts = text.split()
         if len(parts) == 1:
             background_tasks.add_task(run_asian_day_job, chat_id)
-            reply = "بدأ اختبار Asian Range على آخر يوم تداول مكتمل 🧪\\nسأرسل عدد الصفقات والنتائج وتفاصيل كل صفقة هنا."
+            reply = "بدأ اختبار Asian Range على آخر يوم تداول مكتمل 🧪\nسأرسل عدد الصفقات والنتائج وتفاصيل كل صفقة هنا."
         elif len(parts) == 2:
             import re
-            if not re.fullmatch(r"\\d{4}-\\d{2}-\\d{2}", parts[1]):
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[1]):
                 reply = "صيغة التاريخ غير صحيحة. استخدم: /asian_day 2026-12-22"
             else:
                 background_tasks.add_task(run_asian_day_job, chat_id, parts[1])
-                reply = f"بدأ اختبار Asian Range للتاريخ {parts[1]} (UTC) 🧪\\nسأرسل التقرير عند اكتماله."
+                reply = f"بدأ اختبار Asian Range للتاريخ {parts[1]} (UTC) 🧪\nسأرسل التقرير عند اكتماله."
         else:
             reply = "استخدم: /asian_day أو /asian_day YYYY-MM-DD"
     elif cmd == "/lab2":
