@@ -116,9 +116,9 @@ def _simulate(bars, entry_i, side, entry, risk, cost_r):
         one = b["high"] >= tp1 if side == "BUY" else b["low"] <= tp1
         two = b["high"] >= tp2 if side == "BUY" else b["low"] <= tp2
         if sl:
-            return (0.75 if hit1 else -1.0)-cost_r, j, "BE" if hit1 else "SL"
+            return (0.75 if hit1 else -1.0)-cost_r, j, "BE" if hit1 else "SL", hit1
         if two:
-            return 2.0-cost_r, j, "TP2"
+            return 2.0-cost_r, j, "TP2", True
         if one:
             hit1 = True
     move = (bars[last]["close"]-entry)/risk if side == "BUY" else (entry-bars[last]["close"])/risk
