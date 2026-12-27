@@ -776,9 +776,10 @@ def run_backtest_job(chat_id):
                 f"{full['mark']} {full['name']}",
                 f"كامل العينة: {full['trades']} صفقة | BUY {full['buy']} / SELL {full['sell']} | نجاح {wr_fmt(full['win_rate'])}",
                 f"الصافي {full['net_r']:+.2f}R | PF {pf_fmt(full['profit_factor'])} | DD {full['max_drawdown_r']:.2f}R",
-                f"TP2 {full['tp2']} | SL {full['stop']} | تعادل {full['breakeven']} | خروج زمني {full['time']}",
-                f"تدريب 70%: {train['trades']} صفقة | {train['net_r']:+.2f}R | PF {pf_fmt(train['profit_factor'])}",
-                f"خارج العينة 30%: {oos['trades']} صفقة | {oos['net_r']:+.2f}R | PF {pf_fmt(oos['profit_factor'])} | DD {oos['max_drawdown_r']:.2f}R",
+                f"نجاح TP1 {full['tp1_success']} | خسارة قبل TP1 {full['loss_before_tp1']} | مستبعدة دون TP1 {full['excluded_no_tp1']}",
+                f"تفاصيل الخروج: TP2 {full['tp2']} | SL {full['stop']} | تعادل بعد TP1 {full['breakeven']} | خروج زمني {full['time']}",
+                f"تدريب 70%: {train['trades']} صفقة | نجاح TP1 {train['tp1_success']} | خسارة قبل TP1 {train['loss_before_tp1']} | {train['net_r']:+.2f}R | PF {pf_fmt(train['profit_factor'])}",
+                f"خارج العينة 30%: {oos['trades']} صفقة | نجاح TP1 {oos['tp1_success']} | خسارة قبل TP1 {oos['loss_before_tp1']} | {oos['net_r']:+.2f}R | PF {pf_fmt(oos['profit_factor'])} | DD {oos['max_drawdown_r']:.2f}R",
                 ""
             ])
         lines.extend([
