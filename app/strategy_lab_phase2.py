@@ -191,3 +191,41 @@ def run_asian_latest_completed_day(bars, cost_r=0.05, target_date=None):
                   "filter": "base", "stop": "atr_1.2", "tp1_r": 1.5,
                   "timezone": "UTC"})
     return stats
+
+
+
+def run_asian_week(bars, start_date="2026-12-14", end_date="2026-12-18", cost_r=0.05):
+    """Aggregate independent, day-bounded Asian Range tests for a UTC date range."""
+    from datetime import datetime, timedelta
+    start = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end = datetime.strptime(end_date, "%Y-%m-%d").date()
+    if end < start or (end-start).days > 14:
+        raise ValueError("نطاق الأسبوع غير صحيح")
+    daily = []
+    combined_rows = []
+    missing = []
+    day = start
+    while day <= end:
+        if day.weekday() < 5:
+            try:
+                result = run_asian_latest_completed_day(
+                    bars, cost_r=cost_r, target_date=day.isoformat()
+                )
+                daily.append(result)
+                for trade in result["details"]:
+                    combined_rows.append({
+                        "r": trade["net_r"], "side": trade["side"],
+                        "exit": trade["outcome"], "tp1_hit": trade["tp1_hit"]
+                    })
+            except ValueError:
+                missing.append(day.isoformat())
+        day += timedelta(days=1)
+    stats = _stats(combined_rows)
+    stats.update({
+        "start_date": start.isoformat(), "end_date": end.isoformat(),
+        "daily": daily, "missing_days": missing,
+        "bars_total": sum(x["bars"] for x in daily),
+        "filter": "base", "stop": "atr_1.2", "tp1_r": 1.5,
+        "timezone": "UTC"
+    })
+    return stats
