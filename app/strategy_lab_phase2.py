@@ -56,10 +56,10 @@ def _simulate_variant(bars, entry_i, side, entry, risk, tp1_r, tp2_r, cost_r):
     return ((0.5*tp1_r+0.5*move) if hit1 else move)-cost_r, last, "TIME", hit1
 
 
-def _run_one(bars, strategy, filter_mode, stop_mode, tp1_r, cost_r):
+def _run_one(bars, strategy, filter_mode, stop_mode, tp1_r, cost_r, start_index=MIN_BARS):
     signals = _signals(bars, strategy)
     rows = []
-    i = MIN_BARS
+    i = max(MIN_BARS, start_index)
     while i < len(bars)-1:
         sig = signals[i]
         if not sig or (filter_mode == "strict" and not _strict_confirmation(bars, i, sig)):
@@ -99,10 +99,11 @@ def run_phase2_grid(bars, cost_r=COST_R):
                     def run(sample):
                         return _run_one(sample, strategy, filter_mode, stop_mode, tp1_r, cost_r)
                     train = run(bars[:split])
-                    # Warm-up history is retained; scoring is restricted to the chronological OOS slice
-                    # by starting the test run with the warm-up prefix and suppressing earlier trades below.
-                    oos_bars = bars[max(0, split-MIN_BARS):]
-                    oos = run(oos_bars)
+                    # Keep pre-split bars only as indicator warm-up; count signals from split onward.
+                    warm_start = max(0, split-MIN_BARS)
+                    oos_bars = bars[warm_start:]
+                    oos = _run_one(oos_bars, strategy, filter_mode, stop_mode, tp1_r,
+                                   cost_r, start_index=split-warm_start)
                     full = run(bars)
                     variants.append({
                         "filter": filter_mode, "stop": stop_mode, "tp1_r": tp1_r,
