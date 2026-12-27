@@ -192,11 +192,11 @@ def _stats(trades):
             "net_r":sum(rs),"profit_factor":gp/gl if gl else (99.0 if gp else None),"max_drawdown_r":dd}
 
 
-def run_quant_backtest(bars, cost_r=COST_R):
+def run_quant_backtest(bars, cost_r=COST_R, min_score=MIN_SCORE):
     if len(bars)<MIN_BARS+2: raise ValueError(f"Need at least {MIN_BARS+2} closed bars")
     trades=[]; i=MIN_BARS
     while i<len(bars)-1:
-        r=analyze(bars[:i+1])
+        r=analyze(bars[:i+1], min_score=min_score)
         if not r or not r["side"]: i+=1; continue
         side=r["side"]; entry_i=i+1; entry=bars[entry_i]["open"]
         # Rebase signal distances from signal close to next-bar executable open.
@@ -207,7 +207,73 @@ def run_quant_backtest(bars, cost_r=COST_R):
         trades.append((net,side,outcome))
         i=exit_i+1
     overall=_stats(trades)
-    overall.update({"model":"Integrated Quant Engine v1","bars":len(bars),"cost_r_per_trade":cost_r,
+    overall.update({"model":"Integrated Quant Engine v1","bars":len(bars),"cost_r_per_trade":cost_r,"min_score":min_score,
         "by_side":{s:_stats([t for t in trades if t[1]==s]) for s in ("BUY","SELL")},
         "warning":"OHLC proxy only: no order book, centralized volume, news, real spread or slippage history."})
     return overall
+
+
+
+def run_quant_diagnostics(bars, cost_r=COST_R):
+    """Explain signal scarcity and compare score thresholds without changing live settings."""
+    if len(bars) < MIN_BARS + 2:
+        raise ValueError(f"Need at least {MIN_BARS+2} closed bars")
+    counts = {
+        "evaluated": 0, "bull_trend": 0, "bear_trend": 0,
+        "bos_or_sweep": 0, "displacement_candle": 0,
+        "trend_trigger_candle": 0, "reversal_confirmation": 0,
+        "score_ge_65": 0, "score_ge_70": 0, "score_ge_75": 0,
+        "score_ge_78": 0, "risk_within_limit": 0, "accepted_at_78": 0
+    }
+    for i in range(MIN_BARS, len(bars)):
+        r = analyze(bars[:i+1], min_score=0)
+        if not r:
+            continue
+        f = r["factors"]
+        counts["evaluated"] += 1
+        side = r["candidate_side"]
+        is_buy = side == "BUY"
+        trend = f["regime"] == ("BULL" if is_buy else "BEAR")
+        if trend:
+            counts["bull_trend" if is_buy else "bear_trend"] += 1
+        trigger = f["structure"] in (("BOS صاعد", "استرداد سيولة") if is_buy else ("BOS هابط", "استرداد سيولة"))
+        candle = f["displacement"] == "متحقق" and f["body_ratio"] >= 0.40
+        reversal = f["liquidity_sweep"] == ("أسفل القيعان" if is_buy else "أعلى القمم") and candle
+        if trigger:
+            counts["bos_or_sweep"] += 1
+        if candle:
+            counts["displacement_candle"] += 1
+        if trend and trigger and candle:
+            counts["trend_trigger_candle"] += 1
+        if reversal:
+            counts["reversal_confirmation"] += 1
+        for threshold in (65, 70, 75, 78):
+            if r["score"] >= threshold:
+                counts[f"score_ge_{threshold}"] += 1
+        if r["risk"] <= MAX_STOP_ATR * r["atr"]:
+            counts["risk_within_limit"] += 1
+        if r["side"]:
+            counts["accepted_at_78"] += 1
+    sweeps = {}
+    for threshold in (65, 70, 75, 78):
+        result = run_quant_backtest(bars, cost_r=cost_r, min_score=threshold)
+        sweeps[str(threshold)] = {
+            "trades": result["trades"], "wins": result["wins"],
+            "losses": result["losses"], "win_rate": result["win_rate"],
+            "net_r": result["net_r"], "profit_factor": result["profit_factor"],
+            "max_drawdown_r": result["max_drawdown_r"],
+            "by_side": result["by_side"]
+        }
+    split = max(MIN_BARS + 1, int(len(bars) * 0.70))
+    ins = run_quant_backtest(bars[:split], cost_r=cost_r, min_score=MIN_SCORE)
+    oos = run_quant_backtest(bars[split-MIN_BARS:], cost_r=cost_r, min_score=MIN_SCORE)
+    return {
+        "counts": counts, "threshold_sweep": sweeps,
+        "walk_forward": {
+            "in_sample_bars": ins["bars"], "in_sample_trades": ins["trades"],
+            "in_sample_net_r": ins["net_r"], "in_sample_pf": ins["profit_factor"],
+            "out_sample_bars": oos["bars"], "out_sample_trades": oos["trades"],
+            "out_sample_net_r": oos["net_r"], "out_sample_pf": oos["profit_factor"]
+        },
+        "note": "Threshold sweep is diagnostic only; live MIN_SCORE remains unchanged. Evidence counts overlap."
+    }
