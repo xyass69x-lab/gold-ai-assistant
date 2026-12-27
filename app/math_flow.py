@@ -439,7 +439,7 @@ def _backtest_stats(trades, sample_bars, horizon, min_score):
     return {"trades":len(trades), "wins":wins, "losses":losses, "expired":expired,
             "win_rate":win_rate, "profit_factor":pf, "net_r":sum(t["r"] for t in trades),
             "max_drawdown_r":dd, "sample_bars":sample_bars, "horizon":horizon,
-            "min_score":min_score, "enhanced_confirmation":enhanced_confirmation}
+            "min_score":min_score}
 
 
 def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False):
