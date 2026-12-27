@@ -20,7 +20,7 @@ BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TWELVE_KEY = os.getenv("TWELVE_DATA_API_KEY", "").strip()
 BASE_URL = os.getenv("RENDER_EXTERNAL_URL", "https://gold-ai-assistant.onrender.com").rstrip("/")
 WEBHOOK_URL = os.getenv("TELEGRAM_WEBHOOK_URL", f"{BASE_URL}/telegram/webhook").strip()
-DB_PATH = Path(os.getenv("DATABASE_PATH", "/srv/app/data/yass_math_flow.sqlite3"))
+DB_PATH = Path(os.getenv("YASS_MATH_FLOW_DATABASE_PATH", "/srv/app/data/yass_math_flow.sqlite3"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 API_URL = "https://api.twelvedata.com/time_series"
 POLL_SECONDS = max(60, min(300, int(os.getenv("MATH_FLOW_POLL_SECONDS", "180"))))
