@@ -1,0 +1,119 @@
+"""Second-phase research grid for YASS MATH FLOW.
+
+This module is isolated from the live signal engine. It reuses the three
+baseline signal definitions, then independently tests entry filters, ATR
+stop distances, and TP1 R-multiples on chronological train/OOS splits.
+"""
+from app.strategy_lab import (
+    STRATEGIES, MIN_BARS, HORIZON, COST_R, _signals, _stats
+)
+
+
+def _strict_confirmation(bars, i, sig):
+    """Causal candle/trend quality filter using only the signal candle."""
+    b = bars[i]
+    closes = [x["close"] for x in bars[max(0, i-50):i+1]]
+    def ema_last(values, period):
+        if len(values) < period:
+            return None
+        alpha = 2.0 / (period + 1)
+        value = sum(values[:period]) / period
+        for price in values[period:]:
+            value = alpha * price + (1-alpha) * value
+        return value
+    e20, e50 = ema_last(closes, 20), ema_last(closes, 50)
+    if e20 is None or e50 is None:
+        return False
+    span = max(1e-12, b["high"] - b["low"])
+    body = abs(b["close"] - b["open"]) / span
+    close_pos = (b["close"] - b["low"]) / span
+    if body < 0.40:
+        return False
+    if sig["side"] == "BUY":
+        return e20 > e50 and b["close"] > e50 and b["close"] > b["open"] and close_pos >= 0.65
+    return e20 < e50 and b["close"] < e50 and b["close"] < b["open"] and close_pos <= 0.35
+
+
+def _simulate_variant(bars, entry_i, side, entry, risk, tp1_r, tp2_r, cost_r):
+    stop = entry-risk if side == "BUY" else entry+risk
+    tp1 = entry+(tp1_r*risk if side == "BUY" else -tp1_r*risk)
+    tp2 = entry+(tp2_r*risk if side == "BUY" else -tp2_r*risk)
+    hit1 = False
+    last = min(len(bars)-1, entry_i+HORIZON)
+    for j in range(entry_i, last+1):
+        b = bars[j]
+        sl = b["low"] <= (entry if hit1 else stop) if side == "BUY" else b["high"] >= (entry if hit1 else stop)
+        one = b["high"] >= tp1 if side == "BUY" else b["low"] <= tp1
+        two = b["high"] >= tp2 if side == "BUY" else b["low"] <= tp2
+        # Conservative OHLC tie handling: stop is checked before targets.
+        if sl:
+            return (0.5*tp1_r if hit1 else -1.0)-cost_r, j, "BE" if hit1 else "SL", hit1
+        if two:
+            return (0.5*tp1_r+0.5*tp2_r)-cost_r, j, "TP2", True
+        if one:
+            hit1 = True
+    move = (bars[last]["close"]-entry)/risk if side == "BUY" else (entry-bars[last]["close"])/risk
+    return ((0.5*tp1_r+0.5*move) if hit1 else move)-cost_r, last, "TIME", hit1
+
+
+def _run_one(bars, strategy, filter_mode, stop_mode, tp1_r, cost_r, start_index=MIN_BARS):
+    signals = _signals(bars, strategy)
+    rows = []
+    i = max(MIN_BARS, start_index)
+    while i < len(bars)-1:
+        sig = signals[i]
+        if not sig or (filter_mode == "strict" and not _strict_confirmation(bars, i, sig)):
+            i += 1
+            continue
+        entry_i = i+1
+        entry = bars[entry_i]["open"]
+        atr_value = sig["atr"]
+        if stop_mode == "atr_1.2":
+            risk = 1.2 * atr_value
+        elif stop_mode == "atr_1.5":
+            risk = 1.5 * atr_value
+        else:
+            risk = sig["risk"]
+        if risk <= 0:
+            i += 1
+            continue
+        net, exit_i, outcome, tp1_hit = _simulate_variant(
+            bars, entry_i, sig["side"], entry, risk, tp1_r, 2.5, cost_r
+        )
+        rows.append({"r": net, "side": sig["side"], "exit": outcome, "tp1_hit": tp1_hit})
+        i = exit_i + 1
+    return _stats(rows)
+
+
+def run_phase2_grid(bars, cost_r=COST_R):
+    """Return independent full/train/OOS results for 18 variants per strategy."""
+    if len(bars) < MIN_BARS + 2:
+        raise ValueError(f"Need at least {MIN_BARS+2} closed bars")
+    split = int(len(bars)*0.70)
+    results = {}
+    for strategy, meta in STRATEGIES.items():
+        variants = []
+        for filter_mode in ("base", "strict"):
+            for stop_mode in ("baseline", "atr_1.2", "atr_1.5"):
+                for tp1_r in (1.0, 1.5, 2.0):
+                    def run(sample):
+                        return _run_one(sample, strategy, filter_mode, stop_mode, tp1_r, cost_r)
+                    train = run(bars[:split])
+                    # Keep pre-split bars only as indicator warm-up; count signals from split onward.
+                    warm_start = max(0, split-MIN_BARS)
+                    oos_bars = bars[warm_start:]
+                    oos = _run_one(oos_bars, strategy, filter_mode, stop_mode, tp1_r,
+                                   cost_r, start_index=split-warm_start)
+                    full = run(bars)
+                    variants.append({
+                        "filter": filter_mode, "stop": stop_mode, "tp1_r": tp1_r,
+                        "full": full, "train": train, "out_of_sample": oos,
+                    })
+        # Rank by OOS net R first, with PF as a tie-breaker; sample size remains visible.
+        variants.sort(key=lambda x: (
+            x["out_of_sample"]["net_r"],
+            x["out_of_sample"]["profit_factor"] or 0,
+            x["out_of_sample"]["trades"],
+        ), reverse=True)
+        results[strategy] = {"name": meta["name"], "variants": variants}
+    return results
