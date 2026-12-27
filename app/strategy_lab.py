@@ -134,8 +134,8 @@ def _stats(rows):
         equity += x
         peak = max(peak, equity)
         dd = max(dd, peak-equity)
-    wins = sum(x > 0 for x in values)
-    losses = sum(x < 0 for x in values)
+    wins = sum(bool(x.get("tp1_hit")) for x in rows)
+    losses = sum(x["exit"] == "SL" and not x.get("tp1_hit", False) for x in rows)
     return {
         "trades": len(rows), "wins": wins, "losses": losses,
         "win_rate": 100*wins/(wins+losses) if wins+losses else None,
