@@ -447,7 +447,7 @@ def format_signal(s):
         f"قوة الأدلة الرياضية: {s['score']}/100 (ليست نسبة ربح)\n"
         f"━━━━━━━━━━━━━━\n"
         f"الاتجاه: {f['trend']}\nRSI: {f['rsi']} | الزخم: {f['momentum']}\n"
-        f"البنية: {f['structure']}\nضغط الإغلاق: {f['candle_pressure']}%\n"
+        f"البنية: {f.get('structure','—')}\nضغط الإغلاق: {f.get('candle_pressure_proxy','—')}%\n"
         f"كفاءة الحركة: {f['efficiency']} | نظام التذبذب: {f['volatility_ratio']}\n"
         f"سحب السيولة: {f.get('liquidity_sweep','غير متاح')}\n"
         f"ضغط الشمعة التقديري: {f.get('candle_pressure_proxy','—')}\n"
@@ -820,15 +820,15 @@ def run_backtest_job(chat_id):
         def wr_fmt(x):
             return f"{x:.1f}%" if x is not None else "—"
         reply = (
-            "🧪 اختبار YASS MATH FLOW — Bayesian Regime Strategy / M30\\n"
-            f"النموذج: {result['model']}\\n"
-            f"العينة: {result['bars']} شمعة مغلقة | عتبة الاحتمال: {result['posterior_threshold']:.2f}\\n"
-            f"الصفقات: {overall['trades']} | نتائج رابحة: {overall['wins']} | خسائر: {overall['losses']} | انتهاء زمني: {overall['time_exits']}\\n"
-            f"نسبة الفوز للصفقات المحسومة: {wr_fmt(overall['win_rate'])}\\n"
-            f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\\n\\n"
-            f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\\n"
-            f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\\n\\n"
-            "تكلفة مفترضة: 0.05R لكل صفقة. الدخول من افتتاح الشمعة التالية، والوقف يُحتسب أولاً عند التداخل.\\n"
+            "🧪 اختبار YASS MATH FLOW — Bayesian Regime Strategy / M30\n"
+            f"النموذج: {result['model']}\n"
+            f"العينة: {result['bars']} شمعة مغلقة | عتبة الاحتمال: {result['posterior_threshold']:.2f}\n"
+            f"الصفقات: {overall['trades']} | نتائج رابحة: {overall['wins']} | خسائر: {overall['losses']} | انتهاء زمني: {overall['time_exits']}\n"
+            f"نسبة الفوز للصفقات المحسومة: {wr_fmt(overall['win_rate'])}\n"
+            f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\n\n"
+            f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\n"
+            f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\n\n"
+            "تكلفة مفترضة: 0.05R لكل صفقة. الدخول من افتتاح الشمعة التالية، والوقف يُحتسب أولاً عند التداخل.\n"
             "هذا نموذج بحثي أولي بمعاملات افتراضية غير مدرّبة؛ لا توجد ضمانات ربح، ولا يستنتج الأخبار أو تدفقات البنوك أو السبريد من OHLC."
         )
     except Exception as e:
