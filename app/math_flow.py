@@ -583,7 +583,16 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
             i += 1
             continue
         side = result["side"]
-        mtf = _higher_timeframe_bias(bars, i) if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
+        # Regime label is causal: it uses only fully closed higher-timeframe candles
+        # available at the signal candle, never future bars.
+        regime_bias = _higher_timeframe_bias(bars, i)
+        if regime_bias["H1"] == regime_bias["H4"] == "BUY":
+            regime = "BULLISH"
+        elif regime_bias["H1"] == regime_bias["H4"] == "SELL":
+            regime = "BEARISH"
+        else:
+            regime = "MIXED"
+        mtf = regime_bias if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
         if mtf_mode == "H1" and mtf["H1"] != side:
             i += 1
             continue
@@ -611,7 +620,7 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         tp1_hit = simulated["tp1_hit"]
 
         trades.append({"side":side, "score":result["score"], "r":outcome_r,
-                       "outcome":outcome, "tp1_hit":tp1_hit,
+                       "outcome":outcome, "tp1_hit":tp1_hit, "regime":regime,
                        "entry_at":bars[i+1]["timestamp"]})
         # Non-overlapping trades: one position at a time.
         i = exit_index + 1
@@ -624,6 +633,11 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         side_trades = [t for t in trades if t["side"] == side]
         by_side[side] = _backtest_stats(side_trades, len(bars), horizon, threshold)
     stats["by_side"] = by_side
+    stats["by_regime"] = {
+        regime: _backtest_stats([t for t in trades if t.get("regime") == regime],
+                                len(bars), horizon, threshold)
+        for regime in ("BULLISH", "BEARISH", "MIXED")
+    }
     stats["trade_details"] = trades
     return stats
 
