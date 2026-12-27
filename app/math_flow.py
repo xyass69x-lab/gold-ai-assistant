@@ -154,7 +154,8 @@ def fetch_bars(force=False):
     return bars
 
 
-def analyze(bars):
+def analyze(bars, min_score=None):
+    min_score = MIN_SCORE if min_score is None else int(min_score)
     closes = [x["close"] for x in bars]
     e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
     rs, av = rsi(closes), atr(bars)
@@ -290,8 +291,8 @@ def analyze(bars):
     # Require price confirmation, but permit either continuation or a confirmed sweep reversal.
     buy_trigger = (breakout_up or pullback_buy or (sweep_low and bullish_candle))
     sell_trigger = (breakout_down or pullback_sell or (sweep_high and bearish_candle))
-    buy_ready = buy_score >= MIN_SCORE and buy_trigger and bullish_candle
-    sell_ready = sell_score >= MIN_SCORE and sell_trigger and bearish_candle
+    buy_ready = buy_score >= min_score and buy_trigger and bullish_candle
+    sell_ready = sell_score >= min_score and sell_trigger and bearish_candle
     side = "BUY" if buy_ready and (not sell_ready or buy_score > sell_score) else (
         "SELL" if sell_ready and (not buy_ready or sell_score > buy_score) else None)
 
@@ -392,14 +393,33 @@ def store_signal(s):
 
 
 
-def run_backtest(bars, horizon=24):
-    """Walk-forward M30 simulation. Signal at candle close, entry at next open.
-    If SL and TP1 are both touched in one candle, assume SL first (conservative).
-    """
+def _backtest_stats(trades, sample_bars, horizon, min_score):
+    wins = sum(1 for t in trades if t["outcome"] == "WIN")
+    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
+    expired = sum(1 for t in trades if t["outcome"] == "EXPIRED")
+    decided = wins + losses
+    win_rate = (100*wins/decided) if decided else None
+    gross_profit = sum(t["r"] for t in trades if t["r"] > 0)
+    gross_loss = abs(sum(t["r"] for t in trades if t["r"] < 0))
+    pf = gross_profit/gross_loss if gross_loss else (None if gross_profit == 0 else 99.0)
+    equity = peak = dd = 0.0
+    for t in trades:
+        equity += t["r"]
+        peak = max(peak, equity)
+        dd = max(dd, peak-equity)
+    return {"trades":len(trades), "wins":wins, "losses":losses, "expired":expired,
+            "win_rate":win_rate, "profit_factor":pf, "net_r":sum(t["r"] for t in trades),
+            "max_drawdown_r":dd, "sample_bars":sample_bars, "horizon":horizon,
+            "min_score":min_score}
+
+
+def run_backtest(bars, horizon=24, min_score=None):
+    """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
+    threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
     i = MIN_BARS
     while i < len(bars) - 1:
-        result = analyze(bars[:i+1])
+        result = analyze(bars[:i+1], min_score=threshold)
         if not result or not result.get("side"):
             i += 1
             continue
@@ -408,49 +428,38 @@ def run_backtest(bars, horizon=24):
         risk = 1.25 * result["atr"]
         stop = entry-risk if side == "BUY" else entry+risk
         target = entry+1.5*result["atr"] if side == "BUY" else entry-1.5*result["atr"]
-        exit_index = min(len(bars)-1, i+1+horizon)
-        outcome_r = None
+        last_exit = min(len(bars)-1, i+1+horizon)
+        exit_index = last_exit
         outcome = "EXPIRED"
-        for j in range(i+1, exit_index+1):
+        outcome_r = None
+        for j in range(i+1, last_exit+1):
             candle = bars[j]
             if side == "BUY":
-                stop_hit = candle["low"] <= stop
-                target_hit = candle["high"] >= target
+                stop_hit, target_hit = candle["low"] <= stop, candle["high"] >= target
             else:
-                stop_hit = candle["high"] >= stop
-                target_hit = candle["low"] <= target
+                stop_hit, target_hit = candle["high"] >= stop, candle["low"] <= target
             if stop_hit:
-                outcome_r, outcome = -1.0, "LOSS"
-                exit_index = j
+                outcome, outcome_r, exit_index = "LOSS", -1.0, j
                 break
             if target_hit:
-                outcome_r, outcome = 1.5/1.25, "WIN"
-                exit_index = j
+                outcome, outcome_r, exit_index = "WIN", 1.2, j
                 break
         if outcome_r is None:
             close_price = bars[exit_index]["close"]
             outcome_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
         trades.append({"side":side, "score":result["score"], "r":outcome_r,
                        "outcome":outcome, "entry_at":bars[i+1]["timestamp"]})
-        # One open position at a time; avoid overlapping hypothetical trades.
+        # Non-overlapping trades: one position at a time.
         i = exit_index + 1
 
-    wins = sum(1 for t in trades if t["outcome"] == "WIN")
-    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
-    expired = len(trades) - wins - losses
-    win_rate = (100*wins/(wins+losses)) if wins+losses else None
-    gross_profit = sum(t["r"] for t in trades if t["r"] > 0)
-    gross_loss = abs(sum(t["r"] for t in trades if t["r"] < 0))
-    profit_factor = gross_profit/gross_loss if gross_loss else (None if gross_profit == 0 else 99.0)
-    equity = peak = drawdown = 0.0
-    for trade in trades:
-        equity += trade["r"]
-        peak = max(peak, equity)
-        drawdown = max(drawdown, peak-equity)
-    return {"trades":len(trades), "wins":wins, "losses":losses, "expired":expired,
-            "win_rate":win_rate, "profit_factor":profit_factor,
-            "net_r":sum(t["r"] for t in trades), "max_drawdown_r":drawdown,
-            "sample_bars":len(bars), "horizon":horizon}
+    stats = _backtest_stats(trades, len(bars), horizon, threshold)
+    by_side = {}
+    for side in ("BUY", "SELL"):
+        side_trades = [t for t in trades if t["side"] == side]
+        by_side[side] = _backtest_stats(side_trades, len(bars), horizon, threshold)
+    stats["by_side"] = by_side
+    stats["trade_details"] = trades
+    return stats
 
 def evaluate_once():
     bars = fetch_bars()
@@ -617,22 +626,36 @@ async def telegram_webhook(request: Request):
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
     elif cmd == "/backtest":
         try:
-            history_bars = fetch_bars()
-            bt = run_backtest(history_bars)
-            pf_text = f"{bt['profit_factor']:.2f}" if bt["profit_factor"] is not None else "غير متاح"
-            wr_text = f"{bt['win_rate']:.1f}%" if bt["win_rate"] is not None else "لا توجد صفقات مغلقة"
+            history_bars = fetch_bars(force=True)
+            thresholds = [65, 70, 75, 78, 82]
+            tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
+            base = next(x for x in tests if x["min_score"] == MIN_SCORE)
+            def pf_fmt(x):
+                return f"{x:.2f}" if x is not None else "—"
+            def wr_fmt(x):
+                return f"{x:.1f}%" if x is not None else "—"
+            buy, sell = base["by_side"]["BUY"], base["by_side"]["SELL"]
+            grid = "\n".join(
+                f"{x['min_score']}: {x['trades']} صفقة | {x['net_r']:+.2f}R | PF {pf_fmt(x['profit_factor'])}"
+                for x in tests
+            )
             reply = (
-                "🧪 اختبار YASS MATH FLOW التاريخي — M30\n"
-                f"الشموع المختبرة: {bt['sample_bars']} | أفق الصفقة: {bt['horizon']} شمعة\n"
-                f"الصفقات: {bt['trades']} | رابحة TP1: {bt['wins']} | خاسرة SL: {bt['losses']} | منتهية زمنياً: {bt['expired']}\n"
-                f"نسبة الفوز للصفقات التي وصلت TP1 أو SL: {wr_text}\n"
-                f"صافي النتيجة: {bt['net_r']:+.2f}R | معامل الربح: {pf_text}\n"
-                f"أقصى تراجع: {bt['max_drawdown_r']:.2f}R\n\n"
-                "الاختبار يدخل من افتتاح الشمعة التالية بعد ظهور الإشارة. عند لمس الوقف والهدف في الشمعة نفسها يُحسب الوقف أولاً. "
-                "الصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة، والعينة التاريخية محدودة وليست ضماناً للأداء المستقبلي."
+                "🧪 تشخيص YASS MATH FLOW — M30\n"
+                f"العينة: {base['sample_bars']} شمعة مغلقة | الصفقات عند حد {MIN_SCORE}: {base['trades']}\n"
+                f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
+                f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
+                f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
+                "تفصيل BUY:\n"
+                f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
+                "تفصيل SELL:\n"
+                f"{sell['trades']} صفقة | فوز {sell['wins']} | خسارة {sell['losses']} | انتهاء {sell['expired']} | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])}\n\n"
+                "حساسية حد الجودة (اختبار تاريخي، وليس تغييراً لإعدادات التداول):\n" + grid +
+                "\n\nملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
+                "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
+                "العينة 500 شمعة تقريباً قصيرة ولا تكفي لاعتماد الاستراتيجية."
             )
         except Exception as e:
-            reply = "تعذر إكمال الاختبار التاريخي: " + str(e)[:180]
+            reply = "تعذر إكمال التشخيص التاريخي: " + str(e)[:180]
     elif cmd == "/testalert":
         try:
             tg("sendMessage",{"chat_id":chat_id,"text":f"🧪 اختبار اتصال {APP_NAME}\nهذه رسالة اختبار وليست توصية تداول."})
