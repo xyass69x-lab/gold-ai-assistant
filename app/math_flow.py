@@ -132,7 +132,13 @@ def fetch_bars(force=False):
             o,h,l,c = [float(x[k]) for k in ("open","high","low","close")]
             if min(o,h,l,c) <= 0 or h < max(o,l,c) or l > min(o,h,c):
                 continue
-            bars.append({"timestamp":parse_time(x["datetime"]),"open":o,"high":h,"low":l,"close":c})
+            bar = {"timestamp":parse_time(x["datetime"]),"open":o,"high":h,"low":l,"close":c}
+            try:
+                if x.get("volume") not in (None, "", "null"):
+                    bar["volume"] = float(x["volume"])
+            except (TypeError, ValueError):
+                pass
+            bars.append(bar)
         except (KeyError,TypeError,ValueError):
             continue
     bars.sort(key=lambda x:x["timestamp"])
@@ -150,48 +156,115 @@ def fetch_bars(force=False):
 
 def analyze(bars):
     closes = [b["close"] for b in bars]
-    e20,e50,e200 = ema(closes,20),ema(closes,50),ema(closes,200)
+    e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
     rs, av = rsi(closes), atr(bars)
-    i = len(bars)-1
+    i = len(bars) - 1
     b = bars[i]
-    if any(x[i] is None for x in (e20,e50,e200,rs,av)) or av[i] <= 0:
+    if any(x[i] is None for x in (e20, e50, e200, rs, av)) or av[i] <= 0:
         return None
-    prior = bars[max(0,i-20):i]
+
+    prior = bars[max(0, i-20):i]
     prev_high = max(x["high"] for x in prior)
     prev_low = min(x["low"] for x in prior)
-    rng = max(1e-9,b["high"]-b["low"])
-    body = abs(b["close"]-b["open"])
-    body_ratio = body/rng
-    close_location = (b["close"]-b["low"])/rng
-    returns = [abs(closes[j]-closes[j-1]) for j in range(max(1,i-19),i+1)]
+    rng = max(1e-9, b["high"] - b["low"])
+    body_ratio = abs(b["close"] - b["open"]) / rng
+    close_location = (b["close"] - b["low"]) / rng
+    upper_wick = (b["high"] - max(b["open"], b["close"])) / rng
+    lower_wick = (min(b["open"], b["close"]) - b["low"]) / rng
+
+    returns = [abs(closes[j] - closes[j-1]) for j in range(max(1, i-19), i+1)]
     path = sum(returns) or 1e-9
-    efficiency = abs(closes[i]-closes[max(0,i-20)])/path
-    atr_ratio = av[i]/max(1e-9,sum(av[max(0,i-20):i])/max(1,len(av[max(0,i-20):i])))
+    efficiency = abs(closes[i] - closes[max(0, i-20)]) / path
+    recent_atr = av[max(0, i-20):i]
+    atr_ratio = av[i] / max(1e-9, sum(recent_atr) / max(1, len(recent_atr)))
+
     up = closes[i] > e200[i] and e20[i] > e50[i] > e200[i] and e200[i] > e200[i-10]
     down = closes[i] < e200[i] and e20[i] < e50[i] < e200[i] and e200[i] < e200[i-10]
     side = "BUY" if up else ("SELL" if down else None)
-    if not side:
-        return {"side":None,"score":0,"price":closes[i],"atr":av[i],"factors":{"trend":"غير متوافق"},"candle_at":datetime.fromtimestamp(b["timestamp"],timezone.utc).isoformat()}
-    momentum_ok = (52 <= rs[i] <= 69) if side=="BUY" else (31 <= rs[i] <= 48)
-    breakout = b["close"] > prev_high if side=="BUY" else b["close"] < prev_low
-    pullback = (b["low"] <= e20[i] + .15*av[i] and b["close"]>e20[i]) if side=="BUY" else (b["high"] >= e20[i]-.15*av[i] and b["close"]<e20[i])
-    candle_ok = (b["close"]>b["open"] and close_location>=.68) if side=="BUY" else (b["close"]<b["open"] and close_location<=.32)
-    # Score is evidence strength, not a probability of winning.
+
+    # Liquidity sweep proxy: wick runs beyond the previous 20-bar extreme,
+    # then the candle closes back inside. This is OHLC-derived, not order-book data.
+    sweep_high = b["high"] > prev_high and b["close"] < prev_high
+    sweep_low = b["low"] < prev_low and b["close"] > prev_low
+    breakout_up = b["close"] > prev_high
+    breakout_down = b["close"] < prev_low
+
+    # Spot XAU/USD volume is often absent. Use real volume only when the feed supplies it;
+    # otherwise expose a candle-pressure proxy and never label it true CVD/volume delta.
+    volumes = [x.get("volume") for x in bars]
+    valid_volumes = [v for v in volumes[max(0, i-20):i+1] if isinstance(v, (int, float)) and v > 0]
+    volume_available = len(valid_volumes) >= 10
+    volume_ratio = None
+    volume_pressure = None
+    if volume_available:
+        current_volume = volumes[i] if isinstance(volumes[i], (int, float)) else None
+        avg_volume = sum(valid_volumes[:-1] or valid_volumes) / len(valid_volumes[:-1] or valid_volumes)
+        if current_volume is not None and avg_volume > 0:
+            volume_ratio = current_volume / avg_volume
+        signed = []
+        for candle in bars[max(0, i-19):i+1]:
+            v = candle.get("volume")
+            if isinstance(v, (int, float)) and v > 0:
+                signed.append(v * (2 * ((candle["close"]-candle["low"]) /
+                               max(1e-9, candle["high"]-candle["low"])) - 1))
+        total_v = sum(c.get("volume", 0) for c in bars[max(0, i-19):i+1]
+                      if isinstance(c.get("volume"), (int, float)) and c.get("volume", 0) > 0)
+        if total_v > 0:
+            volume_pressure = 100 * sum(signed) / total_v
+
+    candle_pressure = 100 * (2 * close_location - 1)
+    momentum_buy = 52 <= rs[i] <= 69
+    momentum_sell = 31 <= rs[i] <= 48
+    momentum_ok = momentum_buy if side == "BUY" else (momentum_sell if side == "SELL" else False)
+    pullback_buy = b["low"] <= e20[i] + .15*av[i] and b["close"] > e20[i]
+    pullback_sell = b["high"] >= e20[i] - .15*av[i] and b["close"] < e20[i]
+    pullback = pullback_buy if side == "BUY" else (pullback_sell if side == "SELL" else False)
+    breakout = breakout_up if side == "BUY" else (breakout_down if side == "SELL" else False)
+    candle_ok = (b["close"] > b["open"] and close_location >= .68) if side == "BUY" else (
+        b["close"] < b["open"] and close_location <= .32) if side == "SELL" else False
+
+    factors = {
+        "trend": "صاعد متناسق" if up else ("هابط متناسق" if down else "غير متوافق"),
+        "price_vs_ema200": "فوق" if closes[i] > e200[i] else "تحت",
+        "ema20": round(e20[i], 3), "ema50": round(e50[i], 3),
+        "ema200": round(e200[i], 3), "rsi": round(rs[i], 1),
+        "momentum": "مؤيد للشراء" if momentum_buy else ("مؤيد للبيع" if momentum_sell else "محايد"),
+        "atr": round(av[i], 3), "volatility_ratio": round(atr_ratio, 2),
+        "candle_pressure_proxy": round(candle_pressure, 1),
+        "body_ratio": round(body_ratio, 2),
+        "upper_wick_pct": round(upper_wick*100, 1),
+        "lower_wick_pct": round(lower_wick*100, 1),
+        "efficiency": round(efficiency, 2),
+        "liquidity_sweep": "سحب سيولة أعلى القمم" if sweep_high else (
+            "سحب سيولة أسفل القيعان" if sweep_low else "لا يوجد سحب واضح"),
+        "structure": "اختراق صاعد" if breakout_up else ("اختراق هابط" if breakout_down else (
+            "ارتداد EMA20 صاعد" if pullback_buy else ("ارتداد EMA20 هابط" if pullback_sell else "لا يوجد تأكيد"))),
+        "volume_data": "متاحة من المصدر" if volume_available else "غير متاحة؛ ضغط الشمعة بديل تقريبي فقط",
+        "relative_volume": round(volume_ratio, 2) if volume_ratio is not None else None,
+        "volume_pressure": round(volume_pressure, 1) if volume_pressure is not None else None,
+    }
+
+    if side is None:
+        return {"side": None, "candidate_side": None, "score": 0, "price": closes[i],
+                "atr": av[i], "factors": factors,
+                "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
+
     score = 30
     score += 20 if momentum_ok else 0
     score += 20 if breakout else (14 if pullback else 0)
-    score += 15 if candle_ok and body_ratio>=.45 else (7 if candle_ok else 0)
-    score += 10 if efficiency>=.35 else (5 if efficiency>=.22 else 0)
-    score += 5 if .75<=atr_ratio<=1.8 else 0
-    factors = {"trend":"صاعد متناسق" if side=="BUY" else "هابط متناسق",
-        "rsi":round(rs[i],1),"momentum":"مؤيد" if momentum_ok else "ضعيف",
-        "structure":"اختراق" if breakout else ("ارتداد EMA20" if pullback else "لا يوجد تأكيد"),
-        "candle_pressure":round(close_location*100,1),
-        "efficiency":round(efficiency,2),"volatility_ratio":round(atr_ratio,2)}
-    return {"side":side if score>=MIN_SCORE and (breakout or pullback) and momentum_ok and candle_ok else None,
-        "candidate_side":side,"score":min(100,score),"price":closes[i],"atr":av[i],
-        "factors":factors,"candle_at":datetime.fromtimestamp(b["timestamp"],timezone.utc).isoformat()}
-
+    score += 15 if candle_ok and body_ratio >= .45 else (7 if candle_ok else 0)
+    score += 10 if efficiency >= .35 else (5 if efficiency >= .22 else 0)
+    score += 5 if .75 <= atr_ratio <= 1.8 else 0
+    # A sweep against the trend is a caution, not a bullish/bearish order-flow signal.
+    sweep_against = sweep_high if side == "BUY" else sweep_low
+    if sweep_against:
+        score -= 8
+    factors["trend_alignment"] = "مكتمل"
+    factors["signal_filter"] = "اجتاز" if score >= MIN_SCORE and (breakout or pullback) and momentum_ok and candle_ok and not sweep_against else "لم يجتز"
+    signal_side = side if score >= MIN_SCORE and (breakout or pullback) and momentum_ok and candle_ok and not sweep_against else None
+    return {"side": signal_side, "candidate_side": side, "score": max(0, min(100, score)),
+            "price": closes[i], "atr": av[i], "factors": factors,
+            "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
 
 def tg(method, data=None):
     if not BOT_TOKEN:
@@ -231,7 +304,9 @@ def format_signal(s):
         f"الاتجاه: {f['trend']}\nRSI: {f['rsi']} | الزخم: {f['momentum']}\n"
         f"البنية: {f['structure']}\nضغط الإغلاق: {f['candle_pressure']}%\n"
         f"كفاءة الحركة: {f['efficiency']} | نظام التذبذب: {f['volatility_ratio']}\n"
-        f"المصدر: Twelve Data XAU/USD Spot\n"
+        f"سحب السيولة: {f.get('liquidity_sweep','غير متاح')}\n"
+        f"ضغط الشمعة التقديري: {f.get('candle_pressure_proxy','—')}\n"
+        f"المصدر: Twelve Data XAU/USD Spot — OHLC\n"
         f"وقت الشمعة: {s['candle_at']}\n"
         f"تنبيه تحليلي فقط — التنفيذ يدوي، ولا توجد ضمانات للربح.")
 
@@ -375,7 +450,22 @@ async def telegram_webhook(request: Request):
             reply = "لا توجد إشارة مسجلة بعد. " + STATE.get("message","")
     elif cmd == "/math":
         f = STATE.get("factors") or {}
-        reply = "🧮 عوامل آخر تحليل:\n" + ("\n".join(f"{k}: {v}" for k,v in f.items()) if f else "لا توجد بيانات تحليل مكتملة بعد.")
+        labels = {
+            "trend":"الاتجاه العام", "price_vs_ema200":"السعر مقابل EMA200",
+            "ema20":"EMA20", "ema50":"EMA50", "ema200":"EMA200", "rsi":"RSI",
+            "momentum":"الزخم", "atr":"متوسط المدى الحقيقي ATR",
+            "volatility_ratio":"نسبة التذبذب", "candle_pressure_proxy":"ضغط الشمعة التقريبي",
+            "body_ratio":"قوة جسم الشمعة", "upper_wick_pct":"الذيل العلوي %",
+            "lower_wick_pct":"الذيل السفلي %", "efficiency":"كفاءة الحركة",
+            "liquidity_sweep":"سحب السيولة من القمم/القيعان",
+            "structure":"البنية السعرية", "volume_data":"بيانات الحجم",
+            "relative_volume":"الحجم النسبي", "volume_pressure":"ضغط الحجم التقريبي",
+            "trend_alignment":"توافق الاتجاه", "signal_filter":"نتيجة شروط الإشارة"
+        }
+        lines = [f"{labels.get(k,k)}: {v}" for k,v in f.items() if v is not None]
+        reply = ("🧮 تقرير MATH FLOW الكامل — آخر شمعة مغلقة M30:\n" +
+                 ("\n".join(lines) if lines else "لا توجد بيانات تحليل مكتملة بعد.") +
+                 "\n\nملاحظة: ضغط الشمعة تقديري من OHLC، وليس دفتر أوامر أو CVD حقيقياً.")
     elif cmd == "/results":
         with closing(db()) as conn:
             count = conn.execute("SELECT COUNT(*) FROM signals").fetchone()[0]
