@@ -12,10 +12,7 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from app.bayesian_regime_strategy import (
-    POSTERIOR_THRESHOLD, bayesian_regime_probabilities,
-    run_bayesian_backtest, atr as bayesian_atr,
-)
+from app.quant_engine import analyze as quant_analyze, run_quant_backtest
 
 load_dotenv()
 
@@ -662,58 +659,8 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
 
 
 def analyze(bars, min_score=None, enhanced_confirmation=False):
-    """Live M30 signal engine: Bayesian three-state regime filter."""
-    if len(bars) <= 220:
-        return None
-    closes = [x["close"] for x in bars]
-    fast, slow = ema(closes, 20), ema(closes, 50)
-    av = bayesian_atr(bars)
-    i = len(bars) - 1
-    if av[i] is None or av[i] <= 0 or fast[i] is None or slow[i] is None:
-        return None
-    probs = bayesian_regime_probabilities(bars, i, av, fast)
-    if not probs:
-        return None
-    side = None
-    if (probs["BULL"] >= POSTERIOR_THRESHOLD and closes[i] > fast[i]
-            and fast[i] > slow[i] and fast[i] > fast[i-4]):
-        side = "BUY"
-        confidence = probs["BULL"]
-    elif (probs["BEAR"] >= POSTERIOR_THRESHOLD and closes[i] < fast[i]
-            and fast[i] < slow[i] and fast[i] < fast[i-4]):
-        side = "SELL"
-        confidence = probs["BEAR"]
-    else:
-        confidence = max(probs.values())
-    bar = bars[i]
-    factors = {
-        "trend": "صاعد" if probs["BULL"] > probs["BEAR"] else ("هابط" if probs["BEAR"] > probs["BULL"] else "متوازن"),
-        "regime": max(probs, key=probs.get),
-        "prob_bull": round(probs["BULL"] * 100, 1),
-        "prob_range": round(probs["RANGE"] * 100, 1),
-        "prob_bear": round(probs["BEAR"] * 100, 1),
-        "posterior_threshold": round(POSTERIOR_THRESHOLD * 100, 1),
-        "ema20": round(fast[i], 3), "ema50": round(slow[i], 3),
-        "rsi": round(rsi(closes)[i], 1) if rsi(closes)[i] is not None else None,
-        "momentum": "صاعد" if fast[i] > fast[i-4] else "هابط",
-        "atr": round(av[i], 3),
-        "structure": "تأكيد اتجاه EMA20/EMA50",
-        "candle_pressure_proxy": round(100 * (2 * ((bar["close"]-bar["low"]) / max(1e-9, bar["high"]-bar["low"])) - 1), 1),
-        "efficiency": "غير مستخدمة في قرار النموذج",
-        "volatility_ratio": "ATR(14)",
-        "liquidity_sweep": "غير مستنتج من النموذج",
-        "model": "Bayesian 3-state Gaussian HMM",
-        "signal_filter": "اجتاز احتمال النظام وتأكيد الاتجاه" if side else "ينتظر بلوغ احتمال النظام والتأكيد",
-    }
-    return {
-        "side": side, "candidate_side": max(probs, key=probs.get),
-        "score": int(round(confidence * 100)),
-        "buy_score": int(round(probs["BULL"] * 100)),
-        "sell_score": int(round(probs["BEAR"] * 100)),
-        "price": closes[i], "atr": av[i], "factors": factors,
-        "candle_at": datetime.fromtimestamp(bar["timestamp"], timezone.utc).isoformat(),
-    }
-
+    """Single live decision path: integrated quantitative engine."""
+    return quant_analyze(bars, min_score=MIN_SCORE if min_score is None else int(min_score))
 
 
 def evaluate_once():
@@ -729,12 +676,10 @@ def evaluate_once():
         return None
     side = result["side"]
     entry = result["price"]
-    risk = 1.25*result["atr"]
     signal = {"side":side,"entry":entry,
-        "stop":entry-risk if side=="BUY" else entry+risk,
-        "tp1":entry+1.5*result["atr"] if side=="BUY" else entry-1.5*result["atr"],
-        "tp2":entry+3.0*result["atr"] if side=="BUY" else entry-3.0*result["atr"],
-        "score":result["score"],"factors":result["factors"],"candle_at":result["candle_at"]}
+        "stop":result["stop"], "tp1":result["tp1"], "tp2":result["tp2"],
+        "score":result["score"],"factors":result["factors"],
+        "candle_at":datetime.fromtimestamp(result["candle_at"], timezone.utc).isoformat()}
     if store_signal(signal):
         broadcast(format_signal(signal))
         STATE["message"] = "تم إصدار إشارة جديدة وإرسالها للمشتركين"
@@ -812,27 +757,28 @@ def api_status():
 def run_backtest_job(chat_id):
     try:
         history_bars = fetch_backtest_bars()
-        result = run_bayesian_backtest(history_bars, cost_r=0.05)
-        overall = result["overall"]
+        result = run_quant_backtest(history_bars, cost_r=0.05)
+        overall = result["overall"] if "overall" in result else result
         buy, sell = result["by_side"]["BUY"], result["by_side"]["SELL"]
         def pf_fmt(x):
             return f"{x:.2f}" if x is not None else "—"
         def wr_fmt(x):
             return f"{x:.1f}%" if x is not None else "—"
         reply = (
-            "🧪 اختبار YASS MATH FLOW — Bayesian Regime Strategy / M30\n"
+            "🧪 اختبار YASS MATH FLOW — Integrated Quant Engine / M30\n"
             f"النموذج: {result['model']}\n"
-            f"العينة: {result['bars']} شمعة مغلقة | عتبة الاحتمال: {result['posterior_threshold']:.2f}\n"
-            f"الصفقات: {overall['trades']} | نتائج رابحة: {overall['wins']} | خسائر: {overall['losses']} | انتهاء زمني: {overall['time_exits']}\n"
-            f"نسبة الفوز للصفقات المحسومة: {wr_fmt(overall['win_rate'])}\n"
+            f"العينة: {result['bars']} شمعة مغلقة\n"
+            f"الصفقات: {overall['trades']} | موجبة: {overall['wins']} | سالبة: {overall['losses']} | خروج زمني: {overall['time_exits']}\n"
+            f"نسبة النتائج الموجبة/السالبة: {wr_fmt(overall['win_rate'])}\n"
             f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\n\n"
             f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\n"
             f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\n\n"
-            "تكلفة مفترضة: 0.05R لكل صفقة. الدخول من افتتاح الشمعة التالية، والوقف يُحتسب أولاً عند التداخل.\n"
-            "هذا نموذج بحثي أولي بمعاملات افتراضية غير مدرّبة؛ لا توجد ضمانات ربح، ولا يستنتج الأخبار أو تدفقات البنوك أو السبريد من OHLC."
+            "الدخول من افتتاح الشمعة التالية. احتساب محافظ عند لمس الوقف والهدف في الشمعة نفسها. "
+            "التكلفة المفترضة 0.05R لكل صفقة.\n"
+            "تنبيه: السيولة والبنية مستنتجة من OHLC؛ لا تتوفر بيانات دفتر أوامر أو تدفق مؤسسي أو سبريد تاريخي."
         )
     except Exception as e:
-        reply = "تعذر إكمال اختبار Bayesian: " + str(e)[:180]
+        reply = "تعذر إكمال اختبار المحرك الكمي: " + str(e)[:180]
     try:
         send(chat_id, reply)
     except Exception:
