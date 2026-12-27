@@ -391,6 +391,67 @@ def store_signal(s):
         return cur.rowcount == 1
 
 
+
+def run_backtest(bars, horizon=24):
+    """Walk-forward M30 simulation. Signal at candle close, entry at next open.
+    If SL and TP1 are both touched in one candle, assume SL first (conservative).
+    """
+    trades = []
+    i = MIN_BARS
+    while i < len(bars) - 1:
+        result = analyze(bars[:i+1])
+        if not result or not result.get("side"):
+            i += 1
+            continue
+        side = result["side"]
+        entry = bars[i+1]["open"]
+        risk = 1.25 * result["atr"]
+        stop = entry-risk if side == "BUY" else entry+risk
+        target = entry+1.5*result["atr"] if side == "BUY" else entry-1.5*result["atr"]
+        exit_index = min(len(bars)-1, i+1+horizon)
+        outcome_r = None
+        outcome = "EXPIRED"
+        for j in range(i+1, exit_index+1):
+            candle = bars[j]
+            if side == "BUY":
+                stop_hit = candle["low"] <= stop
+                target_hit = candle["high"] >= target
+            else:
+                stop_hit = candle["high"] >= stop
+                target_hit = candle["low"] <= target
+            if stop_hit:
+                outcome_r, outcome = -1.0, "LOSS"
+                exit_index = j
+                break
+            if target_hit:
+                outcome_r, outcome = 1.5/1.25, "WIN"
+                exit_index = j
+                break
+        if outcome_r is None:
+            close_price = bars[exit_index]["close"]
+            outcome_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+        trades.append({"side":side, "score":result["score"], "r":outcome_r,
+                       "outcome":outcome, "entry_at":bars[i+1]["timestamp"]})
+        # One open position at a time; avoid overlapping hypothetical trades.
+        i = exit_index + 1
+
+    wins = sum(1 for t in trades if t["outcome"] == "WIN")
+    losses = sum(1 for t in trades if t["outcome"] == "LOSS")
+    expired = len(trades) - wins - losses
+    win_rate = (100*wins/(wins+losses)) if wins+losses else None
+    gross_profit = sum(t["r"] for t in trades if t["r"] > 0)
+    gross_loss = abs(sum(t["r"] for t in trades if t["r"] < 0))
+    profit_factor = gross_profit/gross_loss if gross_loss else (None if gross_profit == 0 else 99.0)
+    equity = peak = drawdown = 0.0
+    for trade in trades:
+        equity += trade["r"]
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak-equity)
+    return {"trades":len(trades), "wins":wins, "losses":losses, "expired":expired,
+            "win_rate":win_rate, "profit_factor":profit_factor,
+            "net_r":sum(t["r"] for t in trades), "max_drawdown_r":drawdown,
+            "sample_bars":len(bars), "horizon":horizon}
+
 def evaluate_once():
     bars = fetch_bars()
     result = analyze(bars)
@@ -441,6 +502,7 @@ async def setup_telegram():
         {"command":"math","description":"تفاصيل عوامل التحليل"},
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
+        {"command":"backtest","description":"اختبار تاريخي للمعادلات"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
     try:
@@ -504,6 +566,7 @@ async def telegram_webhook(request: Request):
             "/start — تشغيل وربط البوت\n/status — حالة المحرك والبيانات\n"
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
+            "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -552,6 +615,24 @@ async def telegram_webhook(request: Request):
         with closing(db()) as conn:
             rows = conn.execute("SELECT side,entry,stop,tp1,tp2,score,created_at FROM signals ORDER BY id DESC LIMIT 10").fetchall()
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
+    elif cmd == "/backtest":
+        try:
+            history_bars = fetch_bars()
+            bt = run_backtest(history_bars)
+            pf_text = f"{bt['profit_factor']:.2f}" if bt["profit_factor"] is not None else "غير متاح"
+            wr_text = f"{bt['win_rate']:.1f}%" if bt["win_rate"] is not None else "لا توجد صفقات مغلقة"
+            reply = (
+                "🧪 اختبار YASS MATH FLOW التاريخي — M30\n"
+                f"الشموع المختبرة: {bt['sample_bars']} | أفق الصفقة: {bt['horizon']} شمعة\n"
+                f"الصفقات: {bt['trades']} | رابحة TP1: {bt['wins']} | خاسرة SL: {bt['losses']} | منتهية زمنياً: {bt['expired']}\n"
+                f"نسبة الفوز للصفقات التي وصلت TP1 أو SL: {wr_text}\n"
+                f"صافي النتيجة: {bt['net_r']:+.2f}R | معامل الربح: {pf_text}\n"
+                f"أقصى تراجع: {bt['max_drawdown_r']:.2f}R\n\n"
+                "الاختبار يدخل من افتتاح الشمعة التالية بعد ظهور الإشارة. عند لمس الوقف والهدف في الشمعة نفسها يُحسب الوقف أولاً. "
+                "الصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة، والعينة التاريخية محدودة وليست ضماناً للأداء المستقبلي."
+            )
+        except Exception as e:
+            reply = "تعذر إكمال الاختبار التاريخي: " + str(e)[:180]
     elif cmd == "/testalert":
         try:
             tg("sendMessage",{"chat_id":chat_id,"text":f"🧪 اختبار اتصال {APP_NAME}\nهذه رسالة اختبار وليست توصية تداول."})
