@@ -442,7 +442,54 @@ def _backtest_stats(trades, sample_bars, horizon, min_score):
             "min_score":min_score}
 
 
-def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False):
+
+def _completed_htf_candles(m30_bars, end_index, timeframe_seconds, parts_required):
+    """Aggregate only fully completed H1/H4 bars from closed M30 candles."""
+    grouped = {}
+    for bar in m30_bars[:end_index+1]:
+        start = (bar["timestamp"] // timeframe_seconds) * timeframe_seconds
+        grouped.setdefault(start, []).append(bar)
+    result = []
+    for start in sorted(grouped):
+        parts = sorted(grouped[start], key=lambda x: x["timestamp"])
+        if len(parts) != parts_required:
+            continue
+        expected = [start + 1800*k for k in range(parts_required)]
+        if [x["timestamp"] for x in parts] != expected:
+            continue
+        if parts[-1]["timestamp"] + 1800 != start + timeframe_seconds:
+            continue
+        result.append({
+            "timestamp": start, "open": parts[0]["open"],
+            "high": max(x["high"] for x in parts),
+            "low": min(x["low"] for x in parts), "close": parts[-1]["close"],
+        })
+    return result
+
+
+def _higher_timeframe_bias(m30_bars, end_index):
+    """Causal H1/H4 bias: uses only M30 bars closed at end_index."""
+    h1 = _completed_htf_candles(m30_bars, end_index, 3600, 2)
+    h4 = _completed_htf_candles(m30_bars, end_index, 14400, 8)
+    h1_bias = "NEUTRAL"
+    h4_bias = "NEUTRAL"
+    if len(h1) >= 50:
+        closes = [x["close"] for x in h1]
+        e20, e50 = ema(closes, 20), ema(closes, 50)
+        if closes[-1] > e50[-1] and e20[-1] > e50[-1]:
+            h1_bias = "BUY"
+        elif closes[-1] < e50[-1] and e20[-1] < e50[-1]:
+            h1_bias = "SELL"
+    if len(h4) >= 24:
+        closes = [x["close"] for x in h4]
+        e20 = ema(closes, 20)
+        if closes[-1] > e20[-1] and e20[-1] > e20[-4]:
+            h4_bias = "BUY"
+        elif closes[-1] < e20[-1] and e20[-1] < e20[-4]:
+            h4_bias = "SELL"
+    return {"H1": h1_bias, "H4": h4_bias}
+
+def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, multi_timeframe_confirmation=False):
     """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
@@ -453,6 +500,11 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False):
             i += 1
             continue
         side = result["side"]
+        if multi_timeframe_confirmation:
+            mtf = _higher_timeframe_bias(bars, i)
+            if mtf["H1"] != side or mtf["H4"] != side:
+                i += 1
+                continue
         entry = bars[i+1]["open"]
         risk = 1.25 * result["atr"]
         stop = entry-risk if side == "BUY" else entry+risk
@@ -483,6 +535,7 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False):
 
     stats = _backtest_stats(trades, len(bars), horizon, threshold)
     stats["enhanced_confirmation"] = enhanced_confirmation
+    stats["multi_timeframe_confirmation"] = multi_timeframe_confirmation
     by_side = {}
     for side in ("BUY", "SELL"):
         side_trades = [t for t in trades if t["side"] == side]
@@ -667,6 +720,7 @@ async def telegram_webhook(request: Request):
             tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
             base = next(x for x in tests if x["min_score"] == MIN_SCORE)
             enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
+            mtf_test = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, multi_timeframe_confirmation=True)
             def pf_fmt(x):
                 return f"{x:.2f}" if x is not None else "—"
             def wr_fmt(x):
@@ -692,6 +746,13 @@ async def telegram_webhook(request: Request):
                 f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
                 "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
                 "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
+                "اختبار التأكيد متعدد الفريمات (النموذج المحسن + H1 + H4):\n"
+                f"الصفقات {mtf_test['trades']} | TP1 {mtf_test['wins']} | SL {mtf_test['losses']} | انتهاء {mtf_test['expired']}\n"
+                f"صافي {mtf_test['net_r']:+.2f}R | PF {pf_fmt(mtf_test['profit_factor'])} | DD {mtf_test['max_drawdown_r']:.2f}R\n"
+                f"BUY: {mtf_test['by_side']['BUY']['trades']} صفقة | {mtf_test['by_side']['BUY']['net_r']:+.2f}R | "
+                f"SELL: {mtf_test['by_side']['SELL']['trades']} صفقة | {mtf_test['by_side']['SELL']['net_r']:+.2f}R\n"
+                "H1: EMA20/EMA50؛ H4: EMA20 وميله. لا تُقبل الصفقة إلا إذا اتفق الفريمان مع اتجاهها. "
+                "تم بناء الفريمات من شموع M30 المكتملة فقط، دون استخدام بيانات مستقبلية.\n"
                 "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
                 "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
                 "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
