@@ -530,8 +530,50 @@ def _higher_timeframe_bias(m30_bars, end_index):
             h4_bias = "SELL"
     return {"H1": h1_bias, "H4": h4_bias}
 
+def _simulate_math_flow_trade(bars, entry_index, side, entry, risk, atr_value, horizon):
+    """Simulate live MATH FLOW exits: 50% at TP1, remainder at TP2 or break-even."""
+    if side not in ("BUY", "SELL") or risk <= 0 or atr_value <= 0:
+        raise ValueError("invalid trade parameters")
+    stop = entry-risk if side == "BUY" else entry+risk
+    tp1 = entry+1.5*atr_value if side == "BUY" else entry-1.5*atr_value
+    tp2 = entry+3.0*atr_value if side == "BUY" else entry-3.0*atr_value
+    tp1_hit = False
+    last_exit = min(len(bars)-1, entry_index+horizon)
+    exit_index = last_exit
+    outcome = "EXPIRED"
+    outcome_r = None
+    for j in range(entry_index, last_exit+1):
+        candle = bars[j]
+        active_stop = entry if tp1_hit else stop
+        if side == "BUY":
+            stop_hit = candle["low"] <= active_stop
+            tp1_touched = candle["high"] >= tp1
+            tp2_touched = candle["high"] >= tp2
+        else:
+            stop_hit = candle["high"] >= active_stop
+            tp1_touched = candle["low"] <= tp1
+            tp2_touched = candle["low"] <= tp2
+        if stop_hit:
+            outcome = "WIN" if tp1_hit else "LOSS"
+            outcome_r = 0.6 if tp1_hit else -1.0
+            exit_index = j
+            break
+        if tp2_touched:
+            outcome, outcome_r, exit_index = "WIN", 1.8, j
+            tp1_hit = True
+            break
+        if tp1_touched and not tp1_hit:
+            tp1_hit = True
+    if outcome_r is None:
+        close_price = bars[exit_index]["close"]
+        move_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+        outcome_r = (0.6 + 0.5*move_r) if tp1_hit else move_r
+    return {"r": outcome_r, "outcome": outcome, "tp1_hit": tp1_hit,
+            "exit_index": exit_index, "stop": stop, "tp1": tp1, "tp2": tp2}
+
+
 def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none"):
-    """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
+    """Walk-forward M30 test aligned with live 50% TP1 / 50% TP2 / break-even management."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
     i = MIN_BARS
@@ -541,7 +583,16 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
             i += 1
             continue
         side = result["side"]
-        mtf = _higher_timeframe_bias(bars, i) if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
+        # Regime label is causal: it uses only fully closed higher-timeframe candles
+        # available at the signal candle, never future bars.
+        regime_bias = _higher_timeframe_bias(bars, i)
+        if regime_bias["H1"] == regime_bias["H4"] == "BUY":
+            regime = "BULLISH"
+        elif regime_bias["H1"] == regime_bias["H4"] == "SELL":
+            regime = "BEARISH"
+        else:
+            regime = "MIXED"
+        mtf = regime_bias if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
         if mtf_mode == "H1" and mtf["H1"] != side:
             i += 1
             continue
@@ -554,31 +605,23 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         if mtf_mode == "soft" and mtf["H1"] == ("SELL" if side == "BUY" else "BUY") and mtf["H4"] == ("SELL" if side == "BUY" else "BUY"):
             i += 1
             continue
+
         entry = bars[i+1]["open"]
         risk = 1.25 * result["atr"]
-        stop = entry-risk if side == "BUY" else entry+risk
-        target = entry+1.5*result["atr"] if side == "BUY" else entry-1.5*result["atr"]
-        last_exit = min(len(bars)-1, i+1+horizon)
-        exit_index = last_exit
-        outcome = "EXPIRED"
-        outcome_r = None
-        for j in range(i+1, last_exit+1):
-            candle = bars[j]
-            if side == "BUY":
-                stop_hit, target_hit = candle["low"] <= stop, candle["high"] >= target
-            else:
-                stop_hit, target_hit = candle["high"] >= stop, candle["low"] <= target
-            if stop_hit:
-                outcome, outcome_r, exit_index = "LOSS", -1.0, j
-                break
-            if target_hit:
-                outcome, outcome_r, exit_index = "WIN", 1.2, j
-                break
-        if outcome_r is None:
-            close_price = bars[exit_index]["close"]
-            outcome_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+        if risk <= 0:
+            i += 1
+            continue
+        simulated = _simulate_math_flow_trade(
+            bars, i+1, side, entry, risk, result["atr"], horizon
+        )
+        outcome_r = simulated["r"]
+        outcome = simulated["outcome"]
+        exit_index = simulated["exit_index"]
+        tp1_hit = simulated["tp1_hit"]
+
         trades.append({"side":side, "score":result["score"], "r":outcome_r,
-                       "outcome":outcome, "entry_at":bars[i+1]["timestamp"]})
+                       "outcome":outcome, "tp1_hit":tp1_hit, "regime":regime,
+                       "entry_at":bars[i+1]["timestamp"]})
         # Non-overlapping trades: one position at a time.
         i = exit_index + 1
 
@@ -590,6 +633,11 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         side_trades = [t for t in trades if t["side"] == side]
         by_side[side] = _backtest_stats(side_trades, len(bars), horizon, threshold)
     stats["by_side"] = by_side
+    stats["by_regime"] = {
+        regime: _backtest_stats([t for t in trades if t.get("regime") == regime],
+                                len(bars), horizon, threshold)
+        for regime in ("BULLISH", "BEARISH", "MIXED")
+    }
     stats["trade_details"] = trades
     return stats
 
@@ -711,6 +759,15 @@ def run_backtest_job(chat_id):
             f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
             f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
             f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
+            "تفصيل اتجاه السوق (H1 وH4 مكتملان ومتفقان عند الإشارة):\\n"
+            + "\\n".join(
+                f"{label}: {item['trades']} صفقة | صافي {item['net_r']:+.2f}R | PF {pf_fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R"
+                for label, item in (
+                    ("صاعد", base["by_regime"]["BULLISH"]),
+                    ("هابط", base["by_regime"]["BEARISH"]),
+                    ("مختلط/غير محسوم", base["by_regime"]["MIXED"]),
+                )
+            ) + "\\n\\n"
             "تفصيل BUY:\n"
             f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
             "تفصيل SELL:\n"
@@ -728,9 +785,9 @@ def run_backtest_job(chat_id):
             f"H1/H4 مرن (يرفض فقط عند تعارضهما مع الصفقة معاً): {mtf_soft['trades']} صفقة | {mtf_soft['net_r']:+.2f}R | PF {pf_fmt(mtf_soft['profit_factor'])} | DD {mtf_soft['max_drawdown_r']:.2f}R | BUY {mtf_soft['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_soft['by_side']['SELL']['net_r']:+.2f}R\n"
             "H1: EMA20/EMA50؛ H4: EMA20 وميله. بُنيت الفريمات من شموع M30 المكتملة فقط، دون بيانات مستقبلية.\n"
             "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
-            "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
-            "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
-            "العينة 500 شمعة تقريباً قصيرة ولا تكفي لاعتماد الاستراتيجية."
+            "ملاحظات: الدخول من افتتاح الشمعة التالية؛ إدارة الصفقة تحاكي الحية: 50% عند TP1، ثم نقل وقف الباقي للدخول، و50% عند TP2. "
+            "عند لمس الوقف والهدف في الشمعة نفسها يُفترض الوقف أولاً. الأفق 24 شمعة M30 (نحو 12 ساعة)، والصفقات المنتهية تُقيّم بسعر الإغلاق. "
+            "النتائج إجمالية قبل السبريد والانزلاق والعمولة؛ العينة التاريخية لا تثبت ربحية مستقبلية."
         )
     except Exception as e:
         reply = "تعذر إكمال التشخيص التاريخي: " + str(e)[:180]
