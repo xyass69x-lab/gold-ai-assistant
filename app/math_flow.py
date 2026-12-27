@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 load_dotenv()
 
@@ -409,7 +409,10 @@ def tg(method, data=None):
         return {"ok":False,"description":"TELEGRAM_BOT_TOKEN missing"}
     r = requests.post(f"https://api.telegram.org/bot{BOT_TOKEN}/{method}",json=data or {},timeout=15)
     r.raise_for_status()
-    return r.json()
+    result = r.json()
+    if not result.get("ok"):
+        raise RuntimeError(result.get("description", "Telegram API request failed"))
+    return result
 
 
 def send(chat_id, message):
@@ -645,7 +648,7 @@ async def setup_telegram():
     ]
     try:
         # Clear queued updates from the previous bot identity/command set.
-        tg("setWebhook",{"url":WEBHOOK_URL,"allowed_updates":["message"],"drop_pending_updates":True,
+        tg("setWebhook",{"url":WEBHOOK_URL,"allowed_updates":["message"],"drop_pending_updates":False,
             "secret_token":hashlib.sha256(BOT_TOKEN.encode()).hexdigest()})
         tg("setMyName",{"name":APP_NAME})
         tg("setMyDescription",{"description":"محرك تحليل كمي ورياضي مستقل للذهب XAU/USD. إشارات انتقائية مع الدخول والوقف والأهداف وتفسير عوامل القوة."})
@@ -680,8 +683,64 @@ def api_status():
     return safe
 
 
+
+
+def run_backtest_job(chat_id):
+    try:
+        history_bars = fetch_backtest_bars()
+        thresholds = [65, 70, 75, 78, 82]
+        tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
+        base = next(x for x in tests if x["min_score"] == MIN_SCORE)
+        enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
+        mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1")
+        mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4")
+        mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both")
+        mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft")
+        def pf_fmt(x):
+            return f"{x:.2f}" if x is not None else "—"
+        def wr_fmt(x):
+            return f"{x:.1f}%" if x is not None else "—"
+        buy, sell = base["by_side"]["BUY"], base["by_side"]["SELL"]
+        grid = "\n".join(
+            f"{x['min_score']}: {x['trades']} صفقة | {x['net_r']:+.2f}R | PF {pf_fmt(x['profit_factor'])}"
+            for x in tests
+        )
+        reply = (
+            "🧪 تشخيص YASS MATH FLOW — M30 (عينة تاريخية موسعة)\n"
+            f"العينة: {base['sample_bars']} شمعة مغلقة | الصفقات عند حد {MIN_SCORE}: {base['trades']}\n"
+            f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
+            f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
+            f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
+            "تفصيل BUY:\n"
+            f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
+            "تفصيل SELL:\n"
+            f"{sell['trades']} صفقة | فوز {sell['wins']} | خسارة {sell['losses']} | انتهاء {sell['expired']} | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])}\n\n"
+            "حساسية حد الجودة (النموذج الأساسي):\n" + grid +
+            "\n\nاختبار تأكيد الشمعة + استرداد السيولة (نموذج تجريبي منفصل):\n"
+            f"الصفقات {enhanced['trades']} | TP1 {enhanced['wins']} | SL {enhanced['losses']} | انتهاء {enhanced['expired']}\n"
+            f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
+            "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
+            "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
+            "مقارنة توافق الفريمات على النموذج المحسن (اختبارات منفصلة):\n"
+            f"H1 فقط: {mtf_h1['trades']} صفقة | {mtf_h1['net_r']:+.2f}R | PF {pf_fmt(mtf_h1['profit_factor'])} | DD {mtf_h1['max_drawdown_r']:.2f}R | BUY {mtf_h1['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h1['by_side']['SELL']['net_r']:+.2f}R\n"
+            f"H4 فقط: {mtf_h4['trades']} صفقة | {mtf_h4['net_r']:+.2f}R | PF {pf_fmt(mtf_h4['profit_factor'])} | DD {mtf_h4['max_drawdown_r']:.2f}R | BUY {mtf_h4['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h4['by_side']['SELL']['net_r']:+.2f}R\n"
+            f"H1 + H4 إلزامي: {mtf_both['trades']} صفقة | {mtf_both['net_r']:+.2f}R | PF {pf_fmt(mtf_both['profit_factor'])} | DD {mtf_both['max_drawdown_r']:.2f}R | BUY {mtf_both['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_both['by_side']['SELL']['net_r']:+.2f}R\n"
+            f"H1/H4 مرن (يرفض فقط عند تعارضهما مع الصفقة معاً): {mtf_soft['trades']} صفقة | {mtf_soft['net_r']:+.2f}R | PF {pf_fmt(mtf_soft['profit_factor'])} | DD {mtf_soft['max_drawdown_r']:.2f}R | BUY {mtf_soft['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_soft['by_side']['SELL']['net_r']:+.2f}R\n"
+            "H1: EMA20/EMA50؛ H4: EMA20 وميله. بُنيت الفريمات من شموع M30 المكتملة فقط، دون بيانات مستقبلية.\n"
+            "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
+            "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
+            "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
+            "العينة 500 شمعة تقريباً قصيرة ولا تكفي لاعتماد الاستراتيجية."
+        )
+    except Exception as e:
+        reply = "تعذر إكمال التشخيص التاريخي: " + str(e)[:180]
+    try:
+        send(chat_id, reply)
+    except Exception:
+        pass
+
 @app.post("/telegram/webhook")
-async def telegram_webhook(request: Request):
+async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     expected = hashlib.sha256(BOT_TOKEN.encode()).hexdigest() if BOT_TOKEN else ""
     supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
     if not expected or not hmac.compare_digest(supplied,expected):
@@ -760,54 +819,8 @@ async def telegram_webhook(request: Request):
             rows = conn.execute("SELECT side,entry,stop,tp1,tp2,score,created_at FROM signals ORDER BY id DESC LIMIT 10").fetchall()
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
     elif cmd == "/backtest":
-        try:
-            history_bars = fetch_backtest_bars()
-            thresholds = [65, 70, 75, 78, 82]
-            tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
-            base = next(x for x in tests if x["min_score"] == MIN_SCORE)
-            enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
-            mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1")
-            mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4")
-            mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both")
-            mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft")
-            def pf_fmt(x):
-                return f"{x:.2f}" if x is not None else "—"
-            def wr_fmt(x):
-                return f"{x:.1f}%" if x is not None else "—"
-            buy, sell = base["by_side"]["BUY"], base["by_side"]["SELL"]
-            grid = "\n".join(
-                f"{x['min_score']}: {x['trades']} صفقة | {x['net_r']:+.2f}R | PF {pf_fmt(x['profit_factor'])}"
-                for x in tests
-            )
-            reply = (
-                "🧪 تشخيص YASS MATH FLOW — M30 (عينة تاريخية موسعة)\n"
-                f"العينة: {base['sample_bars']} شمعة مغلقة | الصفقات عند حد {MIN_SCORE}: {base['trades']}\n"
-                f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
-                f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
-                f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
-                "تفصيل BUY:\n"
-                f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
-                "تفصيل SELL:\n"
-                f"{sell['trades']} صفقة | فوز {sell['wins']} | خسارة {sell['losses']} | انتهاء {sell['expired']} | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])}\n\n"
-                "حساسية حد الجودة (النموذج الأساسي):\n" + grid +
-                "\n\nاختبار تأكيد الشمعة + استرداد السيولة (نموذج تجريبي منفصل):\n"
-                f"الصفقات {enhanced['trades']} | TP1 {enhanced['wins']} | SL {enhanced['losses']} | انتهاء {enhanced['expired']}\n"
-                f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
-                "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
-                "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
-                "مقارنة توافق الفريمات على النموذج المحسن (اختبارات منفصلة):\n"
-                f"H1 فقط: {mtf_h1['trades']} صفقة | {mtf_h1['net_r']:+.2f}R | PF {pf_fmt(mtf_h1['profit_factor'])} | DD {mtf_h1['max_drawdown_r']:.2f}R | BUY {mtf_h1['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h1['by_side']['SELL']['net_r']:+.2f}R\n"
-                f"H4 فقط: {mtf_h4['trades']} صفقة | {mtf_h4['net_r']:+.2f}R | PF {pf_fmt(mtf_h4['profit_factor'])} | DD {mtf_h4['max_drawdown_r']:.2f}R | BUY {mtf_h4['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h4['by_side']['SELL']['net_r']:+.2f}R\n"
-                f"H1 + H4 إلزامي: {mtf_both['trades']} صفقة | {mtf_both['net_r']:+.2f}R | PF {pf_fmt(mtf_both['profit_factor'])} | DD {mtf_both['max_drawdown_r']:.2f}R | BUY {mtf_both['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_both['by_side']['SELL']['net_r']:+.2f}R\n"
-                f"H1/H4 مرن (يرفض فقط عند تعارضهما مع الصفقة معاً): {mtf_soft['trades']} صفقة | {mtf_soft['net_r']:+.2f}R | PF {pf_fmt(mtf_soft['profit_factor'])} | DD {mtf_soft['max_drawdown_r']:.2f}R | BUY {mtf_soft['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_soft['by_side']['SELL']['net_r']:+.2f}R\n"
-                "H1: EMA20/EMA50؛ H4: EMA20 وميله. بُنيت الفريمات من شموع M30 المكتملة فقط، دون بيانات مستقبلية.\n"
-                "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
-                "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
-                "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
-                "العينة 500 شمعة تقريباً قصيرة ولا تكفي لاعتماد الاستراتيجية."
-            )
-        except Exception as e:
-            reply = "تعذر إكمال التشخيص التاريخي: " + str(e)[:180]
+        background_tasks.add_task(run_backtest_job, chat_id)
+        reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
     elif cmd == "/testalert":
         try:
             tg("sendMessage",{"chat_id":chat_id,"text":f"🧪 اختبار اتصال {APP_NAME}\nهذه رسالة اختبار وليست توصية تداول."})
