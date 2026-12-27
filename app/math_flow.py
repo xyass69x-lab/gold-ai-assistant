@@ -531,7 +531,7 @@ def _higher_timeframe_bias(m30_bars, end_index):
     return {"H1": h1_bias, "H4": h4_bias}
 
 def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none"):
-    """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
+    """Walk-forward M30 test aligned with live 50% TP1 / 50% TP2 / break-even management."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
     i = MIN_BARS
@@ -554,31 +554,56 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         if mtf_mode == "soft" and mtf["H1"] == ("SELL" if side == "BUY" else "BUY") and mtf["H4"] == ("SELL" if side == "BUY" else "BUY"):
             i += 1
             continue
+
         entry = bars[i+1]["open"]
         risk = 1.25 * result["atr"]
-        stop = entry-risk if side == "BUY" else entry+risk
-        target = entry+1.5*result["atr"] if side == "BUY" else entry-1.5*result["atr"]
+        if risk <= 0:
+            i += 1
+            continue
+        if side == "BUY":
+            stop, tp1, tp2 = entry-risk, entry+1.5*result["atr"], entry+3.0*result["atr"]
+        else:
+            stop, tp1, tp2 = entry+risk, entry-1.5*result["atr"], entry-3.0*result["atr"]
+
+        tp1_hit = False
         last_exit = min(len(bars)-1, i+1+horizon)
         exit_index = last_exit
         outcome = "EXPIRED"
         outcome_r = None
         for j in range(i+1, last_exit+1):
             candle = bars[j]
+            active_stop = entry if tp1_hit else stop
             if side == "BUY":
-                stop_hit, target_hit = candle["low"] <= stop, candle["high"] >= target
+                stop_hit = candle["low"] <= active_stop
+                tp1_hit_now = candle["high"] >= tp1
+                tp2_hit_now = candle["high"] >= tp2
             else:
-                stop_hit, target_hit = candle["high"] >= stop, candle["low"] <= target
+                stop_hit = candle["high"] >= active_stop
+                tp1_hit_now = candle["low"] <= tp1
+                tp2_hit_now = candle["low"] <= tp2
+
+            # Conservative OHLC ordering: assume the adverse stop is hit first
+            # whenever it and a target are both touched in the same candle.
             if stop_hit:
-                outcome, outcome_r, exit_index = "LOSS", -1.0, j
+                outcome = "WIN" if tp1_hit else "LOSS"
+                outcome_r = 0.6 if tp1_hit else -1.0
+                exit_index = j
                 break
-            if target_hit:
-                outcome, outcome_r, exit_index = "WIN", 1.2, j
+            if tp2_hit_now:
+                outcome, outcome_r, exit_index = "WIN", 1.8, j
+                tp1_hit = True
                 break
+            if tp1_hit_now and not tp1_hit:
+                tp1_hit = True
+
         if outcome_r is None:
             close_price = bars[exit_index]["close"]
-            outcome_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+            move_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+            outcome_r = (0.6 + 0.5*move_r) if tp1_hit else move_r
+
         trades.append({"side":side, "score":result["score"], "r":outcome_r,
-                       "outcome":outcome, "entry_at":bars[i+1]["timestamp"]})
+                       "outcome":outcome, "tp1_hit":tp1_hit,
+                       "entry_at":bars[i+1]["timestamp"]})
         # Non-overlapping trades: one position at a time.
         i = exit_index + 1
 
