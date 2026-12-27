@@ -759,6 +759,15 @@ def run_backtest_job(chat_id):
             f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
             f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
             f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
+            "تفصيل اتجاه السوق (H1 وH4 مكتملان ومتفقان عند الإشارة):\\n"
+            + "\\n".join(
+                f"{label}: {item['trades']} صفقة | صافي {item['net_r']:+.2f}R | PF {pf_fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R"
+                for label, item in (
+                    ("صاعد", base["by_regime"]["BULLISH"]),
+                    ("هابط", base["by_regime"]["BEARISH"]),
+                    ("مختلط/غير محسوم", base["by_regime"]["MIXED"]),
+                )
+            ) + "\\n\\n"
             "تفصيل BUY:\n"
             f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
             "تفصيل SELL:\n"
