@@ -13,7 +13,7 @@ class MathFlowTradeSimulationTests(unittest.TestCase):
 
     def test_buy_stop_before_tp1_is_full_loss(self):
         result = _simulate_math_flow_trade(
-            [self.bar(98.9, 101.3)], 0, "BUY", 100.0, 1.25, 1.0, 10
+            [self.bar(98.7, 101.3)], 0, "BUY", 100.0, 1.25, 1.0, 10
         )
         self.assertEqual(result["r"], -1.0)
         self.assertEqual(result["outcome"], "LOSS")
