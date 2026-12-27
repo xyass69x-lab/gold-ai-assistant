@@ -12,6 +12,10 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from app.bayesian_regime_strategy import (
+    POSTERIOR_THRESHOLD, bayesian_regime_probabilities,
+    run_bayesian_backtest, atr as bayesian_atr,
+)
 
 load_dotenv()
 
@@ -443,7 +447,7 @@ def format_signal(s):
         f"قوة الأدلة الرياضية: {s['score']}/100 (ليست نسبة ربح)\n"
         f"━━━━━━━━━━━━━━\n"
         f"الاتجاه: {f['trend']}\nRSI: {f['rsi']} | الزخم: {f['momentum']}\n"
-        f"البنية: {f['structure']}\nضغط الإغلاق: {f['candle_pressure']}%\n"
+        f"البنية: {f.get('structure','—')}\nضغط الإغلاق: {f.get('candle_pressure_proxy','—')}%\n"
         f"كفاءة الحركة: {f['efficiency']} | نظام التذبذب: {f['volatility_ratio']}\n"
         f"سحب السيولة: {f.get('liquidity_sweep','غير متاح')}\n"
         f"ضغط الشمعة التقديري: {f.get('candle_pressure_proxy','—')}\n"
@@ -656,6 +660,62 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
     stats["trade_details"] = trades
     return stats
 
+
+def analyze(bars, min_score=None, enhanced_confirmation=False):
+    """Live M30 signal engine: Bayesian three-state regime filter."""
+    if len(bars) <= 220:
+        return None
+    closes = [x["close"] for x in bars]
+    fast, slow = ema(closes, 20), ema(closes, 50)
+    av = bayesian_atr(bars)
+    i = len(bars) - 1
+    if av[i] is None or av[i] <= 0 or fast[i] is None or slow[i] is None:
+        return None
+    probs = bayesian_regime_probabilities(bars, i, av, fast)
+    if not probs:
+        return None
+    side = None
+    if (probs["BULL"] >= POSTERIOR_THRESHOLD and closes[i] > fast[i]
+            and fast[i] > slow[i] and fast[i] > fast[i-4]):
+        side = "BUY"
+        confidence = probs["BULL"]
+    elif (probs["BEAR"] >= POSTERIOR_THRESHOLD and closes[i] < fast[i]
+            and fast[i] < slow[i] and fast[i] < fast[i-4]):
+        side = "SELL"
+        confidence = probs["BEAR"]
+    else:
+        confidence = max(probs.values())
+    bar = bars[i]
+    factors = {
+        "trend": "صاعد" if probs["BULL"] > probs["BEAR"] else ("هابط" if probs["BEAR"] > probs["BULL"] else "متوازن"),
+        "regime": max(probs, key=probs.get),
+        "prob_bull": round(probs["BULL"] * 100, 1),
+        "prob_range": round(probs["RANGE"] * 100, 1),
+        "prob_bear": round(probs["BEAR"] * 100, 1),
+        "posterior_threshold": round(POSTERIOR_THRESHOLD * 100, 1),
+        "ema20": round(fast[i], 3), "ema50": round(slow[i], 3),
+        "rsi": round(rsi(closes)[i], 1) if rsi(closes)[i] is not None else None,
+        "momentum": "صاعد" if fast[i] > fast[i-4] else "هابط",
+        "atr": round(av[i], 3),
+        "structure": "تأكيد اتجاه EMA20/EMA50",
+        "candle_pressure_proxy": round(100 * (2 * ((bar["close"]-bar["low"]) / max(1e-9, bar["high"]-bar["low"])) - 1), 1),
+        "efficiency": "غير مستخدمة في قرار النموذج",
+        "volatility_ratio": "ATR(14)",
+        "liquidity_sweep": "غير مستنتج من النموذج",
+        "model": "Bayesian 3-state Gaussian HMM",
+        "signal_filter": "اجتاز احتمال النظام وتأكيد الاتجاه" if side else "ينتظر بلوغ احتمال النظام والتأكيد",
+    }
+    return {
+        "side": side, "candidate_side": max(probs, key=probs.get),
+        "score": int(round(confidence * 100)),
+        "buy_score": int(round(probs["BULL"] * 100)),
+        "sell_score": int(round(probs["BEAR"] * 100)),
+        "price": closes[i], "atr": av[i], "factors": factors,
+        "candle_at": datetime.fromtimestamp(bar["timestamp"], timezone.utc).isoformat(),
+    }
+
+
+
 def evaluate_once():
     bars = fetch_bars()
     result = analyze(bars)
@@ -748,71 +808,36 @@ def api_status():
 
 
 
+
 def run_backtest_job(chat_id):
     try:
         history_bars = fetch_backtest_bars()
-        thresholds = [65, 70, 75, 78, 82]
-        # Directional-only research: exclude mixed/unclear H1-H4 regimes from every comparison.
-        tests = [run_backtest(history_bars, min_score=x, regime_filter="directional") for x in thresholds]
-        base = next(x for x in tests if x["min_score"] == MIN_SCORE)
-        enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, regime_filter="directional")
-        mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1", regime_filter="directional")
-        mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4", regime_filter="directional")
-        mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both", regime_filter="directional")
-        mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft", regime_filter="directional")
+        result = run_bayesian_backtest(history_bars, cost_r=0.05)
+        overall = result["overall"]
+        buy, sell = result["by_side"]["BUY"], result["by_side"]["SELL"]
         def pf_fmt(x):
             return f"{x:.2f}" if x is not None else "—"
         def wr_fmt(x):
             return f"{x:.1f}%" if x is not None else "—"
-        buy, sell = base["by_side"]["BUY"], base["by_side"]["SELL"]
-        grid = "\n".join(
-            f"{x['min_score']}: {x['trades']} صفقة | {x['net_r']:+.2f}R | PF {pf_fmt(x['profit_factor'])}"
-            for x in tests
-        )
         reply = (
-            "🧪 تشخيص YASS MATH FLOW — M30 (عينة تاريخية موسعة)\n"
-            f"العينة: {base['sample_bars']} شمعة مغلقة | الصفقات عند حد {MIN_SCORE}: {base['trades']}\n"
-            f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
-            f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
-            f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
-            "اختبار الاتجاهات الواضحة فقط (H1 وH4 مكتملان ومتفقان؛ تم استبعاد السوق المختلط):\\n"
-            + f"إشارات مختلطة مستبعدة: {base['excluded_mixed_signals']}\\n"
-            + "\\n".join(
-                f"{label}: {item['trades']} صفقة | صافي {item['net_r']:+.2f}R | PF {pf_fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R\\n"
-                + f"BUY {base['by_regime_side'][regime]['BUY']['trades']} صفقة / {base['by_regime_side'][regime]['BUY']['net_r']:+.2f}R | "
-                + f"SELL {base['by_regime_side'][regime]['SELL']['trades']} صفقة / {base['by_regime_side'][regime]['SELL']['net_r']:+.2f}R"
-                for label, regime, item in (
-                    ("صاعد", "BULLISH", base["by_regime"]["BULLISH"]),
-                    ("هابط", "BEARISH", base["by_regime"]["BEARISH"]),
-                )
-            ) + "\\n\\n"
-            "تفصيل BUY:\n"
-            f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
-            "تفصيل SELL:\n"
-            f"{sell['trades']} صفقة | فوز {sell['wins']} | خسارة {sell['losses']} | انتهاء {sell['expired']} | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])}\n\n"
-            "حساسية حد الجودة (النموذج الأساسي):\n" + grid +
-            "\n\nاختبار تأكيد الشمعة + استرداد السيولة (نموذج تجريبي منفصل):\n"
-            f"الصفقات {enhanced['trades']} | TP1 {enhanced['wins']} | SL {enhanced['losses']} | انتهاء {enhanced['expired']}\n"
-            f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
-            "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
-            "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
-            "مقارنة توافق الفريمات على النموذج المحسن (اختبارات منفصلة):\n"
-            f"H1 فقط: {mtf_h1['trades']} صفقة | {mtf_h1['net_r']:+.2f}R | PF {pf_fmt(mtf_h1['profit_factor'])} | DD {mtf_h1['max_drawdown_r']:.2f}R | BUY {mtf_h1['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h1['by_side']['SELL']['net_r']:+.2f}R\n"
-            f"H4 فقط: {mtf_h4['trades']} صفقة | {mtf_h4['net_r']:+.2f}R | PF {pf_fmt(mtf_h4['profit_factor'])} | DD {mtf_h4['max_drawdown_r']:.2f}R | BUY {mtf_h4['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_h4['by_side']['SELL']['net_r']:+.2f}R\n"
-            f"H1 + H4 إلزامي: {mtf_both['trades']} صفقة | {mtf_both['net_r']:+.2f}R | PF {pf_fmt(mtf_both['profit_factor'])} | DD {mtf_both['max_drawdown_r']:.2f}R | BUY {mtf_both['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_both['by_side']['SELL']['net_r']:+.2f}R\n"
-            f"H1/H4 مرن (يرفض فقط عند تعارضهما مع الصفقة معاً): {mtf_soft['trades']} صفقة | {mtf_soft['net_r']:+.2f}R | PF {pf_fmt(mtf_soft['profit_factor'])} | DD {mtf_soft['max_drawdown_r']:.2f}R | BUY {mtf_soft['by_side']['BUY']['net_r']:+.2f}R / SELL {mtf_soft['by_side']['SELL']['net_r']:+.2f}R\n"
-            "H1: EMA20/EMA50؛ H4: EMA20 وميله. بُنيت الفريمات من شموع M30 المكتملة فقط، دون بيانات مستقبلية.\n"
-            "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
-            "ملاحظات: الدخول من افتتاح الشمعة التالية؛ إدارة الصفقة تحاكي الحية: 50% عند TP1، ثم نقل وقف الباقي للدخول، و50% عند TP2. "
-            "عند لمس الوقف والهدف في الشمعة نفسها يُفترض الوقف أولاً. الأفق 24 شمعة M30 (نحو 12 ساعة)، والصفقات المنتهية تُقيّم بسعر الإغلاق. "
-            "النتائج إجمالية قبل السبريد والانزلاق والعمولة؛ العينة التاريخية لا تثبت ربحية مستقبلية."
+            "🧪 اختبار YASS MATH FLOW — Bayesian Regime Strategy / M30\n"
+            f"النموذج: {result['model']}\n"
+            f"العينة: {result['bars']} شمعة مغلقة | عتبة الاحتمال: {result['posterior_threshold']:.2f}\n"
+            f"الصفقات: {overall['trades']} | نتائج رابحة: {overall['wins']} | خسائر: {overall['losses']} | انتهاء زمني: {overall['time_exits']}\n"
+            f"نسبة الفوز للصفقات المحسومة: {wr_fmt(overall['win_rate'])}\n"
+            f"صافي النتيجة: {overall['net_r']:+.2f}R | PF: {pf_fmt(overall['profit_factor'])} | DD: {overall['max_drawdown_r']:.2f}R\n\n"
+            f"BUY: {buy['trades']} صفقة | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])} | DD {buy['max_drawdown_r']:.2f}R\n"
+            f"SELL: {sell['trades']} صفقة | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])} | DD {sell['max_drawdown_r']:.2f}R\n\n"
+            "تكلفة مفترضة: 0.05R لكل صفقة. الدخول من افتتاح الشمعة التالية، والوقف يُحتسب أولاً عند التداخل.\n"
+            "هذا نموذج بحثي أولي بمعاملات افتراضية غير مدرّبة؛ لا توجد ضمانات ربح، ولا يستنتج الأخبار أو تدفقات البنوك أو السبريد من OHLC."
         )
     except Exception as e:
-        reply = "تعذر إكمال التشخيص التاريخي: " + str(e)[:180]
+        reply = "تعذر إكمال اختبار Bayesian: " + str(e)[:180]
     try:
         send(chat_id, reply)
     except Exception:
         pass
+
 
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
