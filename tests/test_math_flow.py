@@ -1,4 +1,8 @@
+import os
 import unittest
+
+# The production default is a Render-mounted path; CI uses a writable temp path.
+os.environ.setdefault("YASS_MATH_FLOW_DATABASE_PATH", "/tmp/yass_math_flow_tests.sqlite3")
 
 from app.math_flow import _simulate_math_flow_trade
 
