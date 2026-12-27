@@ -127,14 +127,16 @@ def analyze(bars, min_score=MIN_SCORE):
     highs=[x["high"] for x in bars[max(0,i-60):i-2]]
     lows=[x["low"] for x in bars[max(0,i-60):i-2]]
     if side=="BUY":
-        pools=sorted(x for x in highs if x>closes[i]+0.2*av[i])
-        t1=pools[0] if pools else closes[i]+1.5*av[i]
-        t2=next((x for x in pools[1:] if x>t1+0.25*av[i]), closes[i]+3.0*av[i])
+        pools=sorted(x for x in highs if x>=closes[i]+MIN_RR_TP1*risk)
+        t1=pools[0] if pools else closes[i]+max(1.5*av[i],MIN_RR_TP1*risk)
+        farther=[x for x in highs if x>=closes[i]+MIN_RR_TP2*risk and x>t1+0.15*av[i]]
+        t2=min(farther) if farther else closes[i]+max(3.0*av[i],MIN_RR_TP2*risk)
         rr1=(t1-closes[i])/risk; rr2=(t2-closes[i])/risk
     elif side=="SELL":
-        pools=sorted((x for x in lows if x<closes[i]-0.2*av[i]),reverse=True)
-        t1=pools[0] if pools else closes[i]-1.5*av[i]
-        t2=next((x for x in pools[1:] if x<t1-0.25*av[i]), closes[i]-3.0*av[i])
+        pools=sorted((x for x in lows if x<=closes[i]-MIN_RR_TP1*risk),reverse=True)
+        t1=pools[0] if pools else closes[i]-max(1.5*av[i],MIN_RR_TP1*risk)
+        farther=[x for x in lows if x<=closes[i]-MIN_RR_TP2*risk and x<t1-0.15*av[i]]
+        t2=max(farther) if farther else closes[i]-max(3.0*av[i],MIN_RR_TP2*risk)
         rr1=(closes[i]-t1)/risk; rr2=(closes[i]-t2)/risk
     else:
         t1=t2=closes[i]; rr1=rr2=0
