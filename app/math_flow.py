@@ -530,6 +530,48 @@ def _higher_timeframe_bias(m30_bars, end_index):
             h4_bias = "SELL"
     return {"H1": h1_bias, "H4": h4_bias}
 
+def _simulate_math_flow_trade(bars, entry_index, side, entry, risk, atr_value, horizon):
+    """Simulate live MATH FLOW exits: 50% at TP1, remainder at TP2 or break-even."""
+    if side not in ("BUY", "SELL") or risk <= 0 or atr_value <= 0:
+        raise ValueError("invalid trade parameters")
+    stop = entry-risk if side == "BUY" else entry+risk
+    tp1 = entry+1.5*atr_value if side == "BUY" else entry-1.5*atr_value
+    tp2 = entry+3.0*atr_value if side == "BUY" else entry-3.0*atr_value
+    tp1_hit = False
+    last_exit = min(len(bars)-1, entry_index+horizon)
+    exit_index = last_exit
+    outcome = "EXPIRED"
+    outcome_r = None
+    for j in range(entry_index, last_exit+1):
+        candle = bars[j]
+        active_stop = entry if tp1_hit else stop
+        if side == "BUY":
+            stop_hit = candle["low"] <= active_stop
+            tp1_touched = candle["high"] >= tp1
+            tp2_touched = candle["high"] >= tp2
+        else:
+            stop_hit = candle["high"] >= active_stop
+            tp1_touched = candle["low"] <= tp1
+            tp2_touched = candle["low"] <= tp2
+        if stop_hit:
+            outcome = "WIN" if tp1_hit else "LOSS"
+            outcome_r = 0.6 if tp1_hit else -1.0
+            exit_index = j
+            break
+        if tp2_touched:
+            outcome, outcome_r, exit_index = "WIN", 1.8, j
+            tp1_hit = True
+            break
+        if tp1_touched and not tp1_hit:
+            tp1_hit = True
+    if outcome_r is None:
+        close_price = bars[exit_index]["close"]
+        move_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
+        outcome_r = (0.6 + 0.5*move_r) if tp1_hit else move_r
+    return {"r": outcome_r, "outcome": outcome, "tp1_hit": tp1_hit,
+            "exit_index": exit_index, "stop": stop, "tp1": tp1, "tp2": tp2}
+
+
 def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none"):
     """Walk-forward M30 test aligned with live 50% TP1 / 50% TP2 / break-even management."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
@@ -560,46 +602,13 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
         if risk <= 0:
             i += 1
             continue
-        if side == "BUY":
-            stop, tp1, tp2 = entry-risk, entry+1.5*result["atr"], entry+3.0*result["atr"]
-        else:
-            stop, tp1, tp2 = entry+risk, entry-1.5*result["atr"], entry-3.0*result["atr"]
-
-        tp1_hit = False
-        last_exit = min(len(bars)-1, i+1+horizon)
-        exit_index = last_exit
-        outcome = "EXPIRED"
-        outcome_r = None
-        for j in range(i+1, last_exit+1):
-            candle = bars[j]
-            active_stop = entry if tp1_hit else stop
-            if side == "BUY":
-                stop_hit = candle["low"] <= active_stop
-                tp1_hit_now = candle["high"] >= tp1
-                tp2_hit_now = candle["high"] >= tp2
-            else:
-                stop_hit = candle["high"] >= active_stop
-                tp1_hit_now = candle["low"] <= tp1
-                tp2_hit_now = candle["low"] <= tp2
-
-            # Conservative OHLC ordering: assume the adverse stop is hit first
-            # whenever it and a target are both touched in the same candle.
-            if stop_hit:
-                outcome = "WIN" if tp1_hit else "LOSS"
-                outcome_r = 0.6 if tp1_hit else -1.0
-                exit_index = j
-                break
-            if tp2_hit_now:
-                outcome, outcome_r, exit_index = "WIN", 1.8, j
-                tp1_hit = True
-                break
-            if tp1_hit_now and not tp1_hit:
-                tp1_hit = True
-
-        if outcome_r is None:
-            close_price = bars[exit_index]["close"]
-            move_r = ((close_price-entry)/risk) if side == "BUY" else ((entry-close_price)/risk)
-            outcome_r = (0.6 + 0.5*move_r) if tp1_hit else move_r
+        simulated = _simulate_math_flow_trade(
+            bars, i+1, side, entry, risk, result["atr"], horizon
+        )
+        outcome_r = simulated["r"]
+        outcome = simulated["outcome"]
+        exit_index = simulated["exit_index"]
+        tp1_hit = simulated["tp1_hit"]
 
         trades.append({"side":side, "score":result["score"], "r":outcome_r,
                        "outcome":outcome, "tp1_hit":tp1_hit,
