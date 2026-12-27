@@ -220,11 +220,31 @@ def analyze(bars):
     # RSI is a graded evidence factor, never a standalone entry veto.
     # Extreme readings may add context or a modest caution, but do not block a setup.
     if side == "BUY":
-        rsi_points = 10 if 50 <= rs[i] <= 70 else (7 if 40 <= rs[i] < 50 else (
-            5 if 70 < rs[i] <= 80 else (3 if 15 < rs[i] < 40 else (2 if rs[i] <= 15 else -4)))
+        if 50 <= rs[i] <= 70:
+            rsi_points = 10
+        elif 40 <= rs[i] < 50:
+            rsi_points = 7
+        elif 70 < rs[i] <= 80:
+            rsi_points = 5
+        elif rs[i] <= 15:
+            rsi_points = 2
+        elif 15 < rs[i] < 40:
+            rsi_points = 3
+        else:
+            rsi_points = -4
     elif side == "SELL":
-        rsi_points = 10 if 30 <= rs[i] <= 50 else (7 if 50 < rs[i] <= 60 else (
-            5 if 20 <= rs[i] < 30 else (3 if 60 < rs[i] < 85 else (2 if rs[i] >= 85 else -4)))
+        if 30 <= rs[i] <= 50:
+            rsi_points = 10
+        elif 50 < rs[i] <= 60:
+            rsi_points = 7
+        elif 20 <= rs[i] < 30:
+            rsi_points = 5
+        elif rs[i] >= 85:
+            rsi_points = 2
+        elif 60 < rs[i] < 85:
+            rsi_points = 3
+        else:
+            rsi_points = -4
     else:
         rsi_points = 0
     if rs[i] <= 15:
