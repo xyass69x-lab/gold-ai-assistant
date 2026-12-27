@@ -802,11 +802,11 @@ def run_backtest_job(chat_id):
         pass
 
 
-def run_asian_day_job(chat_id):
-    """Run a one-day Asian Range test without touching the live signal engine."""
+def run_asian_day_job(chat_id, target_date=None):
+    """Run a selected-date Asian Range test without touching the live signal engine."""
     try:
         bars = fetch_backtest_bars()
-        result = run_asian_latest_completed_day(bars, cost_r=0.05)
+        result = run_asian_latest_completed_day(bars, cost_r=0.05, target_date=target_date)
         pf = result["profit_factor"]
         pf_text = f"{pf:.2f}" if pf is not None else "—"
         lines = [
@@ -900,7 +900,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
-            "/asian_day — اختبار Asian Range على آخر يوم مكتمل\n"
+            "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -959,8 +959,19 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
     elif cmd == "/asian_day":
-        background_tasks.add_task(run_asian_day_job, chat_id)
-        reply = "بدأ اختبار Asian Range على آخر يوم تداول مكتمل 🧪\nسأرسل عدد الصفقات والنتائج وتفاصيل كل صفقة هنا."
+        parts = text.split()
+        if len(parts) == 1:
+            background_tasks.add_task(run_asian_day_job, chat_id)
+            reply = "بدأ اختبار Asian Range على آخر يوم تداول مكتمل 🧪\nسأرسل عدد الصفقات والنتائج وتفاصيل كل صفقة هنا."
+        elif len(parts) == 2:
+            import re
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", parts[1]):
+                reply = "صيغة التاريخ غير صحيحة. استخدم: /asian_day 2026-12-22"
+            else:
+                background_tasks.add_task(run_asian_day_job, chat_id, parts[1])
+                reply = f"بدأ اختبار Asian Range للتاريخ {parts[1]} (UTC) 🧪\nسأرسل التقرير عند اكتماله."
+        else:
+            reply = "استخدم: /asian_day أو /asian_day YYYY-MM-DD"
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."

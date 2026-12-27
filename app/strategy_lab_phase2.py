@@ -119,8 +119,8 @@ def run_phase2_grid(bars, cost_r=COST_R):
     return results
 
 
-def run_asian_latest_completed_day(bars, cost_r=0.05):
-    """Test the selected Asian setup on the latest fully completed UTC trading day.
+def run_asian_latest_completed_day(bars, cost_r=0.05, target_date=None):
+    """Test the selected Asian setup on a specified or latest completed UTC trading day.
 
     Prior bars are retained only for indicators/range construction. Signals are
     counted only on the target date; exits are forcibly bounded to that date.
@@ -129,13 +129,21 @@ def run_asian_latest_completed_day(bars, cost_r=0.05):
     if len(bars) < MIN_BARS + 50:
         raise ValueError("بيانات الشموع السابقة غير كافية لبناء المؤشرات")
     today_utc = datetime.now(timezone.utc).date()
+    requested_day = None
+    if target_date:
+        try:
+            requested_day = datetime.strptime(str(target_date), "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("صيغة التاريخ غير صحيحة؛ استخدم YYYY-MM-DD مثل 2026-12-22")
+        if requested_day >= today_utc:
+            raise ValueError("اختر يوماً سابقاً مكتملاً، وليس اليوم أو تاريخاً مستقبلياً")
     by_date = {}
     for idx, bar in enumerate(bars):
         day = datetime.fromtimestamp(bar["timestamp"], timezone.utc).date()
         by_date.setdefault(day, []).append(idx)
     candidates = []
     for day, indices in by_date.items():
-        if day >= today_utc:
+        if day >= today_utc or (requested_day is not None and day != requested_day):
             continue
         day_bars = [bars[k] for k in indices]
         hours = [datetime.fromtimestamp(x["timestamp"], timezone.utc).hour for x in day_bars]
@@ -144,6 +152,8 @@ def run_asian_latest_completed_day(bars, cost_r=0.05):
         if len(indices) >= 30 and max(hours) >= 20 and any(7 <= h < 13 for h in hours):
             candidates.append((day, indices))
     if not candidates:
+        if requested_day is not None:
+            raise ValueError(f"لا تتوفر بيانات كافية ليوم {requested_day.isoformat()} في العينة الحالية؛ لم يتم استبداله بيوم آخر")
         raise ValueError("لم أجد يوماً تداولياً مكتملاً مناسباً في البيانات المتاحة")
     day, indices = max(candidates, key=lambda x: x[0])
     day_start, day_end = indices[0], indices[-1]
