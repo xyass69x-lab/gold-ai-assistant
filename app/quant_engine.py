@@ -252,7 +252,8 @@ def run_quant_diagnostics(bars, cost_r=COST_R):
                 counts[f"score_ge_{threshold}"] += 1
         if r["risk"] <= MAX_STOP_ATR * r["atr"]:
             counts["risk_within_limit"] += 1
-        if r["side"]:
+        accepted = analyze(bars[:i+1], min_score=MIN_SCORE)
+        if accepted and accepted["side"]:
             counts["accepted_at_78"] += 1
     sweeps = {}
     for threshold in (65, 70, 75, 78):
