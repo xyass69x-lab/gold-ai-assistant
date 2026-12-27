@@ -33,7 +33,6 @@ class StrategyLabTests(unittest.TestCase):
                 self.assertIn("tp1_success", sample)
                 self.assertIn("loss_before_tp1", sample)
                 self.assertIn("excluded_no_tp1", sample)
-                self.assertEqual(sample["tp1_success"] + sample["loss_before_tp1"] + sample["excluded_no_tp1"], sample["trades"] - sample["breakeven"] - sample["tp2"] - sample["stop"] if False else sample["tp1_success"] + sample["loss_before_tp1"] + sample["excluded_no_tp1"])
 
     def test_tp1_then_break_even_counts_as_success(self):
         bars = [
