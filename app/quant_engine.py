@@ -167,12 +167,13 @@ def analyze(bars, min_score=MIN_SCORE):
 
 def _simulate(bars, entry_i, side, entry, stop, tp1, tp2, cost_r=COST_R):
     risk=abs(entry-stop); hit1=False; last=min(len(bars)-1,entry_i+HORIZON)
+    tp1_r=((tp1-entry)/risk) if side=="BUY" else ((entry-tp1)/risk)
     for j in range(entry_i,last+1):
         b=bars[j]
         sl=(b["low"]<= (entry if hit1 else stop)) if side=="BUY" else (b["high"]>= (entry if hit1 else stop))
         one=(b["high"]>=tp1) if side=="BUY" else (b["low"]<=tp1)
         two=(b["high"]>=tp2) if side=="BUY" else (b["low"]<=tp2)
-        if sl: return (0.0 if hit1 else -1.0)-cost_r,j,"BE" if hit1 else "SL"
+        if sl: return (0.5*tp1_r if hit1 else -1.0)-cost_r,j,"BE" if hit1 else "SL"
         if two: return ((tp1-entry)/risk*0.5+(tp2-entry)/risk*0.5 if side=="BUY" else (entry-tp1)/risk*0.5+(entry-tp2)/risk*0.5)-cost_r,j,"TP2"
         if one: hit1=True
     move=(bars[last]["close"]-entry)/risk if side=="BUY" else (entry-bars[last]["close"])/risk
