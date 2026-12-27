@@ -154,7 +154,7 @@ def fetch_bars(force=False):
     return bars
 
 
-def analyze(bars, min_score=None):
+def analyze(bars, min_score=None, enhanced_confirmation=False):
     min_score = MIN_SCORE if min_score is None else int(min_score)
     closes = [x["close"] for x in bars]
     e20, e50, e200 = ema(closes, 20), ema(closes, 50), ema(closes, 200)
@@ -202,6 +202,23 @@ def analyze(bars, min_score=None):
     bearish_candle = b["close"] < b["open"] and close_location <= .40
     strong_bull = bullish_candle and body_ratio >= .35
     strong_bear = bearish_candle and body_ratio >= .35
+
+    # Enhanced confirmation: candle displacement + decisive close + liquidity rejection.
+    candle_displacement = rng >= .75 * av[i] and body_ratio >= .40
+    bullish_close_confirm = bullish_candle and close_location >= .68 and candle_displacement
+    bearish_close_confirm = bearish_candle and close_location <= .32 and candle_displacement
+    bullish_liquidity_reclaim = (
+        sweep_low and lower_wick >= .25 and b["close"] > prev_low
+        and close_location >= .62 and candle_displacement
+    )
+    bearish_liquidity_reclaim = (
+        sweep_high and upper_wick >= .25 and b["close"] < prev_high
+        and close_location <= .38 and candle_displacement
+    )
+    buy_candle_confirm_points = 8 if bullish_close_confirm else 0
+    sell_candle_confirm_points = 8 if bearish_close_confirm else 0
+    buy_liquidity_confirm_points = 8 if bullish_liquidity_reclaim else 0
+    sell_liquidity_confirm_points = 8 if bearish_liquidity_reclaim else 0
 
     # RSI is a graded input. Extreme readings can support reversal only when price confirms it.
     rsi_now = rs[i]
@@ -271,6 +288,9 @@ def analyze(bars, min_score=None):
 
     buy_score = trend_buy + rsi_buy_points + buy_pressure_points + buy_structure_points + candle_buy_points + efficiency_points + volatility_points
     sell_score = trend_sell + rsi_sell_points + sell_pressure_points + sell_structure_points + candle_sell_points + efficiency_points + volatility_points
+    if enhanced_confirmation:
+        buy_score += buy_candle_confirm_points + buy_liquidity_confirm_points
+        sell_score += sell_candle_confirm_points + sell_liquidity_confirm_points
     buy_score = min(100, buy_score)
     sell_score = min(100, sell_score)
 
@@ -291,6 +311,9 @@ def analyze(bars, min_score=None):
     # Require price confirmation, but permit either continuation or a confirmed sweep reversal.
     buy_trigger = (breakout_up or pullback_buy or (sweep_low and bullish_candle))
     sell_trigger = (breakout_down or pullback_sell or (sweep_high and bearish_candle))
+    if enhanced_confirmation:
+        buy_trigger = (breakout_up or pullback_buy or bullish_liquidity_reclaim) and bullish_close_confirm
+        sell_trigger = (breakout_down or pullback_sell or bearish_liquidity_reclaim) and bearish_close_confirm
     buy_ready = buy_score >= min_score and buy_trigger and bullish_candle
     sell_ready = sell_score >= min_score and sell_trigger and bearish_candle
     side = "BUY" if buy_ready and (not sell_ready or buy_score > sell_score) else (
@@ -319,6 +342,12 @@ def analyze(bars, min_score=None):
         "candle_pressure_proxy": round(candle_pressure, 1),
         "body_ratio": round(body_ratio, 2), "upper_wick_pct": round(upper_wick*100, 1),
         "lower_wick_pct": round(lower_wick*100, 1), "efficiency": round(efficiency, 2),
+        "candle_displacement": "متحقق" if candle_displacement else "غير متحقق",
+        "bullish_close_confirmation": "نعم" if bullish_close_confirm else "لا",
+        "bearish_close_confirmation": "نعم" if bearish_close_confirm else "لا",
+        "bullish_liquidity_reclaim": "نعم" if bullish_liquidity_reclaim else "لا",
+        "bearish_liquidity_reclaim": "نعم" if bearish_liquidity_reclaim else "لا",
+        "enhanced_confirmation_mode": "مفعّل" if enhanced_confirmation else "اختبار أساسي",
         "liquidity_sweep": "سحب سيولة أعلى القمم" if sweep_high else (
             "سحب سيولة أسفل القيعان" if sweep_low else "لا يوجد سحب واضح"),
         "structure": "اختراق صاعد" if breakout_up else ("اختراق هابط" if breakout_down else (
@@ -410,16 +439,16 @@ def _backtest_stats(trades, sample_bars, horizon, min_score):
     return {"trades":len(trades), "wins":wins, "losses":losses, "expired":expired,
             "win_rate":win_rate, "profit_factor":pf, "net_r":sum(t["r"] for t in trades),
             "max_drawdown_r":dd, "sample_bars":sample_bars, "horizon":horizon,
-            "min_score":min_score}
+            "min_score":min_score, "enhanced_confirmation":enhanced_confirmation}
 
 
-def run_backtest(bars, horizon=24, min_score=None):
+def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False):
     """Walk-forward M30 test. Entry next candle open; conservative SL-first tie handling."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
     i = MIN_BARS
     while i < len(bars) - 1:
-        result = analyze(bars[:i+1], min_score=threshold)
+        result = analyze(bars[:i+1], min_score=threshold, enhanced_confirmation=enhanced_confirmation)
         if not result or not result.get("side"):
             i += 1
             continue
@@ -453,6 +482,7 @@ def run_backtest(bars, horizon=24, min_score=None):
         i = exit_index + 1
 
     stats = _backtest_stats(trades, len(bars), horizon, threshold)
+    stats["enhanced_confirmation"] = enhanced_confirmation
     by_side = {}
     for side in ("BUY", "SELL"):
         side_trades = [t for t in trades if t["side"] == side]
@@ -604,6 +634,12 @@ async def telegram_webhook(request: Request):
             "volatility_ratio":"نسبة التذبذب", "candle_pressure_proxy":"ضغط الشمعة التقريبي",
             "body_ratio":"قوة جسم الشمعة", "upper_wick_pct":"الذيل العلوي %",
             "lower_wick_pct":"الذيل السفلي %", "efficiency":"كفاءة الحركة",
+            "candle_displacement":"تأكيد قوة اندفاع الشمعة",
+            "bullish_close_confirmation":"تأكيد إغلاق الشراء",
+            "bearish_close_confirmation":"تأكيد إغلاق البيع",
+            "bullish_liquidity_reclaim":"استرداد سيولة للشراء",
+            "bearish_liquidity_reclaim":"استرداد سيولة للبيع",
+            "enhanced_confirmation_mode":"نمط التأكيد",
             "liquidity_sweep":"سحب السيولة من القمم/القيعان",
             "structure":"البنية السعرية", "volume_data":"بيانات الحجم",
             "relative_volume":"الحجم النسبي", "volume_pressure":"ضغط الحجم التقريبي",
@@ -630,6 +666,7 @@ async def telegram_webhook(request: Request):
             thresholds = [65, 70, 75, 78, 82]
             tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
             base = next(x for x in tests if x["min_score"] == MIN_SCORE)
+            enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
             def pf_fmt(x):
                 return f"{x:.2f}" if x is not None else "—"
             def wr_fmt(x):
@@ -649,8 +686,14 @@ async def telegram_webhook(request: Request):
                 f"{buy['trades']} صفقة | فوز {buy['wins']} | خسارة {buy['losses']} | انتهاء {buy['expired']} | صافي {buy['net_r']:+.2f}R | PF {pf_fmt(buy['profit_factor'])}\n"
                 "تفصيل SELL:\n"
                 f"{sell['trades']} صفقة | فوز {sell['wins']} | خسارة {sell['losses']} | انتهاء {sell['expired']} | صافي {sell['net_r']:+.2f}R | PF {pf_fmt(sell['profit_factor'])}\n\n"
-                "حساسية حد الجودة (اختبار تاريخي، وليس تغييراً لإعدادات التداول):\n" + grid +
-                "\n\nملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
+                "حساسية حد الجودة (النموذج الأساسي):\n" + grid +
+                "\n\nاختبار تأكيد الشمعة + استرداد السيولة (نموذج تجريبي منفصل):\n"
+                f"الصفقات {enhanced['trades']} | TP1 {enhanced['wins']} | SL {enhanced['losses']} | انتهاء {enhanced['expired']}\n"
+                f"صافي {enhanced['net_r']:+.2f}R | PF {pf_fmt(enhanced['profit_factor'])} | DD {enhanced['max_drawdown_r']:.2f}R\n"
+                "التأكيد الإضافي: جسم شمعة ≥40% من مداها، مدى ≥0.75 ATR، إغلاق قوي قرب الطرف، "
+                "ومع سحب السيولة يلزم ذيل رفض واسترداد المستوى.\n"
+                "هذا اختبار مقارنة فقط؛ لم يتم تفعيل النموذج المحسن على التوصيات الحية.\n\n"
+                "ملاحظات: الدخول من افتتاح الشمعة التالية؛ الوقف يُحسب أولاً عند لمس الهدف والوقف في الشمعة نفسها. "
                 "الأفق 24 شمعة، والصفقات المنتهية تُقيّم بسعر الإغلاق. لا يشمل السبريد أو الانزلاق أو العمولة. "
                 "العينة 500 شمعة تقريباً قصيرة ولا تكفي لاعتماد الاستراتيجية."
             )
