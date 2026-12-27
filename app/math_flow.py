@@ -215,25 +215,28 @@ def analyze(bars):
     candle_pressure = 100 * (2 * close_location - 1)
     momentum_buy = 52 <= rs[i] <= 69
     momentum_sell = 31 <= rs[i] <= 48
-
-    # Extreme RSI protection with a recovery buffer (hysteresis-style gate):
-    # block fresh SELLs at/below 15 until RSI recovers above 20;
-    # block fresh BUYs at/above 85 until RSI cools below 80.
-    rsi_extreme = rs[i] <= 15 or rs[i] >= 85
-    rsi_sell_block = rs[i] <= 20
-    rsi_buy_block = rs[i] >= 80
-    rsi_block_for_side = (side == "SELL" and rsi_sell_block) or (side == "BUY" and rsi_buy_block)
-    if rs[i] <= 15:
-        rsi_protection = "تشبع بيع حاد؛ حظر البيع حتى يتعافى RSI فوق 20"
-    elif rs[i] >= 85:
-        rsi_protection = "تشبع شراء حاد؛ حظر الشراء حتى يهدأ RSI دون 80"
-    elif rs[i] <= 20:
-        rsi_protection = "منطقة تعافٍ من التشبع البيعي؛ البيع محظور حتى RSI فوق 20"
-    elif rs[i] >= 80:
-        rsi_protection = "منطقة تهدئة من التشبع الشرائي؛ الشراء محظور حتى RSI دون 80"
-    else:
-        rsi_protection = "طبيعي؛ لا يوجد حظر RSI متطرف"
     momentum_ok = momentum_buy if side == "BUY" else (momentum_sell if side == "SELL" else False)
+
+    # RSI is a graded evidence factor, never a standalone entry veto.
+    # Extreme readings may add context or a modest caution, but do not block a setup.
+    if side == "BUY":
+        rsi_points = 10 if 50 <= rs[i] <= 70 else (7 if 40 <= rs[i] < 50 else (
+            5 if 70 < rs[i] <= 80 else (3 if 15 < rs[i] < 40 else (2 if rs[i] <= 15 else -4)))
+    elif side == "SELL":
+        rsi_points = 10 if 30 <= rs[i] <= 50 else (7 if 50 < rs[i] <= 60 else (
+            5 if 20 <= rs[i] < 30 else (3 if 60 < rs[i] < 85 else (2 if rs[i] >= 85 else -4)))
+    else:
+        rsi_points = 0
+    if rs[i] <= 15:
+        rsi_protection = "تشبع بيع حاد؛ يُحتسب كعامل سياقي ولا يحظر التوصية"
+    elif rs[i] >= 85:
+        rsi_protection = "تشبع شراء حاد؛ يُحتسب كعامل سياقي ولا يحظر التوصية"
+    elif rs[i] <= 20:
+        rsi_protection = "تشبع بيع؛ يؤثر في التقييم فقط"
+    elif rs[i] >= 80:
+        rsi_protection = "تشبع شراء؛ يؤثر في التقييم فقط"
+    else:
+        rsi_protection = "قراءة طبيعية؛ تدخل ضمن التقييم الرياضي"
     pullback_buy = b["low"] <= e20[i] + .15*av[i] and b["close"] > e20[i]
     pullback_sell = b["high"] >= e20[i] - .15*av[i] and b["close"] < e20[i]
     pullback = pullback_buy if side == "BUY" else (pullback_sell if side == "SELL" else False)
@@ -247,9 +250,8 @@ def analyze(bars):
         "ema20": round(e20[i], 3), "ema50": round(e50[i], 3),
         "ema200": round(e200[i], 3), "rsi": round(rs[i], 1),
         "extreme_rsi_protection": rsi_protection,
-        "rsi_sell_block": "نعم" if rsi_sell_block else "لا",
-        "rsi_buy_block": "نعم" if rsi_buy_block else "لا",
-        "extreme_rsi_block": "نعم" if rsi_block_for_side else ("غير محدد؛ الاتجاه غير مكتمل" if side is None and rsi_extreme else "لا"),
+        "rsi_score": rsi_points,
+        "rsi_policy": "عامل تقييم فقط؛ لا يحظر الدخول منفرداً",
         "momentum": "مؤيد للشراء" if momentum_buy else ("مؤيد للبيع" if momentum_sell else "محايد"),
         "atr": round(av[i], 3), "volatility_ratio": round(atr_ratio, 2),
         "candle_pressure_proxy": round(candle_pressure, 1),
@@ -271,19 +273,20 @@ def analyze(bars):
                 "atr": av[i], "factors": factors,
                 "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
 
-    score = 30
-    score += 20 if momentum_ok else 0
+    score = 25
+    score += rsi_points
     score += 20 if breakout else (14 if pullback else 0)
     score += 15 if candle_ok and body_ratio >= .45 else (7 if candle_ok else 0)
     score += 10 if efficiency >= .35 else (5 if efficiency >= .22 else 0)
     score += 5 if .75 <= atr_ratio <= 1.8 else 0
+    score += 10 if momentum_ok else 0
     # A sweep against the trend is a caution, not a bullish/bearish order-flow signal.
     sweep_against = sweep_high if side == "BUY" else sweep_low
     if sweep_against:
         score -= 8
     factors["trend_alignment"] = "مكتمل"
-    factors["signal_filter"] = "اجتاز" if score >= MIN_SCORE and (breakout or pullback) and momentum_ok and candle_ok and not sweep_against and not rsi_block_for_side else "مرفوض: حماية RSI متطرف" if rsi_block_for_side else "لم يجتز"
-    signal_side = side if score >= MIN_SCORE and (breakout or pullback) and momentum_ok and candle_ok and not sweep_against and not rsi_block_for_side else None
+    factors["signal_filter"] = "اجتاز التقييم الرياضي" if score >= MIN_SCORE and (breakout or pullback) and candle_ok and not sweep_against else "لم يصل إلى حد الجودة المطلوب"
+    signal_side = side if score >= MIN_SCORE and (breakout or pullback) and candle_ok and not sweep_against else None
     return {"side": signal_side, "candidate_side": side, "score": max(0, min(100, score)),
             "price": closes[i], "atr": av[i], "factors": factors,
             "candle_at": datetime.fromtimestamp(b["timestamp"], timezone.utc).isoformat()}
@@ -475,9 +478,8 @@ async def telegram_webhook(request: Request):
         labels = {
             "trend":"الاتجاه العام", "price_vs_ema200":"السعر مقابل EMA200",
             "ema20":"EMA20", "ema50":"EMA50", "ema200":"EMA200", "rsi":"RSI",
-            "extreme_rsi_protection":"حماية RSI من التشبع",
-            "rsi_sell_block":"منع البيع بسبب RSI", "rsi_buy_block":"منع الشراء بسبب RSI",
-            "extreme_rsi_block":"حظر الاتجاه المرشح بسبب RSI", "momentum":"الزخم", "atr":"متوسط المدى الحقيقي ATR",
+            "extreme_rsi_protection":"تفسير RSI", "rsi_score":"نقاط RSI ضمن التقييم",
+            "rsi_policy":"سياسة RSI", "momentum":"الزخم", "atr":"متوسط المدى الحقيقي ATR",
             "volatility_ratio":"نسبة التذبذب", "candle_pressure_proxy":"ضغط الشمعة التقريبي",
             "body_ratio":"قوة جسم الشمعة", "upper_wick_pct":"الذيل العلوي %",
             "lower_wick_pct":"الذيل السفلي %", "efficiency":"كفاءة الحركة",
