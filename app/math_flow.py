@@ -572,10 +572,11 @@ def _simulate_math_flow_trade(bars, entry_index, side, entry, risk, atr_value, h
             "exit_index": exit_index, "stop": stop, "tp1": tp1, "tp2": tp2}
 
 
-def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none"):
+def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, mtf_mode="none", regime_filter="all"):
     """Walk-forward M30 test aligned with live 50% TP1 / 50% TP2 / break-even management."""
     threshold = MIN_SCORE if min_score is None else int(min_score)
     trades = []
+    excluded_mixed_signals = 0
     i = MIN_BARS
     while i < len(bars) - 1:
         result = analyze(bars[:i+1], min_score=threshold, enhanced_confirmation=enhanced_confirmation)
@@ -592,6 +593,10 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
             regime = "BEARISH"
         else:
             regime = "MIXED"
+        if regime_filter == "directional" and regime == "MIXED":
+            excluded_mixed_signals += 1
+            i += 1
+            continue
         mtf = regime_bias if mtf_mode != "none" else {"H1":"NEUTRAL","H4":"NEUTRAL"}
         if mtf_mode == "H1" and mtf["H1"] != side:
             i += 1
@@ -628,6 +633,8 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
     stats = _backtest_stats(trades, len(bars), horizon, threshold)
     stats["enhanced_confirmation"] = enhanced_confirmation
     stats["mtf_mode"] = mtf_mode
+    stats["regime_filter"] = regime_filter
+    stats["excluded_mixed_signals"] = excluded_mixed_signals
     by_side = {}
     for side in ("BUY", "SELL"):
         side_trades = [t for t in trades if t["side"] == side]
@@ -636,7 +643,15 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
     stats["by_regime"] = {
         regime: _backtest_stats([t for t in trades if t.get("regime") == regime],
                                 len(bars), horizon, threshold)
-        for regime in ("BULLISH", "BEARISH", "MIXED")
+        for regime in ("BULLISH", "BEARISH")
+    }
+    stats["by_regime_side"] = {
+        regime: {
+            side: _backtest_stats([t for t in trades if t.get("regime") == regime and t["side"] == side],
+                                  len(bars), horizon, threshold)
+            for side in ("BUY", "SELL")
+        }
+        for regime in ("BULLISH", "BEARISH")
     }
     stats["trade_details"] = trades
     return stats
@@ -737,13 +752,14 @@ def run_backtest_job(chat_id):
     try:
         history_bars = fetch_backtest_bars()
         thresholds = [65, 70, 75, 78, 82]
-        tests = [run_backtest(history_bars, min_score=x) for x in thresholds]
+        # Directional-only research: exclude mixed/unclear H1-H4 regimes from every comparison.
+        tests = [run_backtest(history_bars, min_score=x, regime_filter="directional") for x in thresholds]
         base = next(x for x in tests if x["min_score"] == MIN_SCORE)
-        enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True)
-        mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1")
-        mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4")
-        mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both")
-        mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft")
+        enhanced = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, regime_filter="directional")
+        mtf_h1 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H1", regime_filter="directional")
+        mtf_h4 = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="H4", regime_filter="directional")
+        mtf_both = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="both", regime_filter="directional")
+        mtf_soft = run_backtest(history_bars, min_score=MIN_SCORE, enhanced_confirmation=True, mtf_mode="soft", regime_filter="directional")
         def pf_fmt(x):
             return f"{x:.2f}" if x is not None else "—"
         def wr_fmt(x):
@@ -759,13 +775,15 @@ def run_backtest_job(chat_id):
             f"الإجمالي: TP1 {base['wins']} | SL {base['losses']} | انتهاء زمني {base['expired']}\n"
             f"الفوز بين صفقات TP1/SL فقط: {wr_fmt(base['win_rate'])}\n"
             f"صافي R: {base['net_r']:+.2f} | PF: {pf_fmt(base['profit_factor'])} | DD: {base['max_drawdown_r']:.2f}R\n\n"
-            "تفصيل اتجاه السوق (H1 وH4 مكتملان ومتفقان عند الإشارة):\\n"
+            "اختبار الاتجاهات الواضحة فقط (H1 وH4 مكتملان ومتفقان؛ تم استبعاد السوق المختلط):\\n"
+            + f"إشارات مختلطة مستبعدة: {base['excluded_mixed_signals']}\\n"
             + "\\n".join(
-                f"{label}: {item['trades']} صفقة | صافي {item['net_r']:+.2f}R | PF {pf_fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R"
-                for label, item in (
-                    ("صاعد", base["by_regime"]["BULLISH"]),
-                    ("هابط", base["by_regime"]["BEARISH"]),
-                    ("مختلط/غير محسوم", base["by_regime"]["MIXED"]),
+                f"{label}: {item['trades']} صفقة | صافي {item['net_r']:+.2f}R | PF {pf_fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R\\n"
+                + f"BUY {base['by_regime_side'][regime]['BUY']['trades']} صفقة / {base['by_regime_side'][regime]['BUY']['net_r']:+.2f}R | "
+                + f"SELL {base['by_regime_side'][regime]['SELL']['trades']} صفقة / {base['by_regime_side'][regime]['SELL']['net_r']:+.2f}R"
+                for label, regime, item in (
+                    ("صاعد", "BULLISH", base["by_regime"]["BULLISH"]),
+                    ("هابط", "BEARISH", base["by_regime"]["BEARISH"]),
                 )
             ) + "\\n\\n"
             "تفصيل BUY:\n"
