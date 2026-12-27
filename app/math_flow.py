@@ -784,6 +784,7 @@ def run_backtest_job(chat_id):
             f"شموع مفحوصة: {d['evaluated']} | اتجاه صاعد/هابط: {d['bull_trend']}/{d['bear_trend']}\n"
             f"BOS/سحب سيولة: {d['bos_or_sweep']} | شموع اندفاع: {d['displacement_candle']}\n"
             f"اتجاه+محفز+شمعة: {d['trend_trigger_candle']} | انعكاس مؤكد: {d['reversal_confirmation']}\n"
+            f"اجتياز الوقف/العائد: {d['risk_within_limit']}/{d['rr_pass']}\n"
             f"إشارات اجتازت جميع شروط الدرجة 78: {d['accepted_at_78']}\n"
             "مقارنة عتبات الدرجة (للتشخيص فقط، لا تغيّر إعداد الإشارات):\n"
             + "\n".join(sweep_lines) + "\n"
