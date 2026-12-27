@@ -157,6 +157,10 @@ def analyze(bars, min_score=MIN_SCORE):
         "volume_note":"حجم المصدر اختياري وغير مركزي؛ لا يمثل تدفق أوامر البورصة" if f["vr"] is not None else "حجم غير متاح؛ لم نخترع بيانات سيولة",
         "buy_score":int(round(buy)),"sell_score":int(round(sell)),
         "risk_distance":round(risk,3),"rr_tp1":round(rr1,2),"rr_tp2":round(rr2,2),
+        "trend_gate":bool(trend_ok),"trigger_gate":bool(trigger),"candle_gate":bool(candle_ok),
+        "reversal_gate":bool(reversal_ok),"score_gate":bool(score>=min_score),
+        "stop_gate":bool(risk<=MAX_STOP_ATR*av[i]),
+        "rr_gate":bool(rr1>=MIN_RR_TP1 and rr2>=MIN_RR_TP2),
         "signal_filter":"مستوفٍ للشروط" if side else "مرفوض: التأكيد/المخاطرة/العائد غير كافٍ",
     }
     return {"side":side,"candidate_side":"BUY" if buy>sell else "SELL","score":score,
@@ -223,7 +227,7 @@ def run_quant_diagnostics(bars, cost_r=COST_R):
         "bos_or_sweep": 0, "displacement_candle": 0,
         "trend_trigger_candle": 0, "reversal_confirmation": 0,
         "score_ge_65": 0, "score_ge_70": 0, "score_ge_75": 0,
-        "score_ge_78": 0, "risk_within_limit": 0, "accepted_at_78": 0
+        "score_ge_78": 0, "risk_within_limit": 0, "rr_pass": 0, "accepted_at_78": 0
     }
     for i in range(MIN_BARS, len(bars)):
         r = analyze(bars[:i+1], min_score=0)
@@ -233,12 +237,12 @@ def run_quant_diagnostics(bars, cost_r=COST_R):
         counts["evaluated"] += 1
         side = r["candidate_side"]
         is_buy = side == "BUY"
-        trend = f["regime"] == ("BULL" if is_buy else "BEAR")
+        trend = f["trend_gate"]
         if trend:
             counts["bull_trend" if is_buy else "bear_trend"] += 1
-        trigger = f["structure"] in (("BOS صاعد", "استرداد سيولة") if is_buy else ("BOS هابط", "استرداد سيولة"))
-        candle = f["displacement"] == "متحقق" and f["body_ratio"] >= 0.40
-        reversal = f["liquidity_sweep"] == ("أسفل القيعان" if is_buy else "أعلى القمم") and candle
+        trigger = f["trigger_gate"]
+        candle = f["candle_gate"]
+        reversal = f["reversal_gate"]
         if trigger:
             counts["bos_or_sweep"] += 1
         if candle:
@@ -250,8 +254,10 @@ def run_quant_diagnostics(bars, cost_r=COST_R):
         for threshold in (65, 70, 75, 78):
             if r["score"] >= threshold:
                 counts[f"score_ge_{threshold}"] += 1
-        if r["risk"] <= MAX_STOP_ATR * r["atr"]:
+        if f["stop_gate"]:
             counts["risk_within_limit"] += 1
+        if f["rr_gate"]:
+            counts["rr_pass"] += 1
         accepted = analyze(bars[:i+1], min_score=MIN_SCORE)
         if accepted and accepted["side"]:
             counts["accepted_at_78"] += 1
