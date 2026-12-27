@@ -122,7 +122,7 @@ def _simulate(bars, entry_i, side, entry, risk, cost_r):
         if one:
             hit1 = True
     move = (bars[last]["close"]-entry)/risk if side == "BUY" else (entry-bars[last]["close"])/risk
-    return ((.75+.5*move) if hit1 else move)-cost_r, last, "TIME"
+    return ((.75+.5*move) if hit1 else move)-cost_r, last, "TIME", hit1
 
 
 def _stats(rows):
@@ -134,8 +134,8 @@ def _stats(rows):
         equity += x
         peak = max(peak, equity)
         dd = max(dd, peak-equity)
-    wins = sum(x > 0 for x in values)
-    losses = sum(x < 0 for x in values)
+    wins = sum(bool(x.get("tp1_hit")) for x in rows)
+    losses = sum(x["exit"] == "SL" and not x.get("tp1_hit", False) for x in rows)
     return {
         "trades": len(rows), "wins": wins, "losses": losses,
         "win_rate": 100*wins/(wins+losses) if wins+losses else None,
@@ -148,6 +148,9 @@ def _stats(rows):
         "stop": sum(x["exit"] == "SL" for x in rows),
         "breakeven": sum(x["exit"] == "BE" for x in rows),
         "time": sum(x["exit"] == "TIME" for x in rows),
+        "tp1_success": sum(bool(x.get("tp1_hit")) for x in rows),
+        "loss_before_tp1": sum(x["exit"] == "SL" and not x.get("tp1_hit", False) for x in rows),
+        "excluded_no_tp1": sum(x["exit"] == "TIME" and not x.get("tp1_hit", False) for x in rows),
     }
 
 
@@ -166,8 +169,8 @@ def run_strategy_backtest(bars, strategy, cost_r=COST_R):
             continue
         entry_i = i+1
         entry = bars[entry_i]["open"]
-        net, exit_i, outcome = _simulate(bars, entry_i, sig["side"], entry, sig["risk"], cost_r)
-        rows.append({"r": net, "side": sig["side"], "exit": outcome})
+        net, exit_i, outcome, tp1_hit = _simulate(bars, entry_i, sig["side"], entry, sig["risk"], cost_r)
+        rows.append({"r": net, "side": sig["side"], "exit": outcome, "tp1_hit": tp1_hit})
         i = exit_i+1
     stats = _stats(rows)
     stats.update({
