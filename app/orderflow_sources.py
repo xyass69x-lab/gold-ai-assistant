@@ -116,39 +116,39 @@ def fetch_cme_gold_daily() -> dict:
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
     except Exception as exc:
         raise RuntimeError(f"تعذر قراءة PDF من CME: {str(exc)[:150]}")
-    normalized = re.sub(r"[ \t]+", " ", text.replace("\u00a0", " "))
-    # The report's summary row is explicitly identified as GC COMEX GOLD FUTURES.
-    match = re.search(
-        r"GC\s+COMEX\s+GOLD\s+FUTURES\s+([\d,]+)\s+([\d,]+)?\s*"
-        r"([\d,]+)?\s+([\d,]+)\s+([\d,]+)\s*([+-][\d,]+)?",
+    normalized = text.replace("\\u00a0", " ")
+    row_match = re.search(
+        r"GC\\s+COMEX\\s+GOLD\\s+FUTURES([^\\n]*)",
         normalized,
         re.IGNORECASE,
     )
-    if not match:
-        # A line-based fallback handles PDF extraction that inserts line breaks.
-        lines = [re.sub(r"\s+", " ", line).strip() for line in text.splitlines()]
-        row = next((line for line in lines if re.search(
-            r"GC\s+COMEX\s+GOLD\s+FUTURES", line, re.I)), None)
-        if not row:
-            raise RuntimeError("التقرير وصل، لكن صف GC COMEX GOLD FUTURES غير موجود أو تغير تنسيقه")
-        values = re.findall(r"(?<![A-Za-z])[+-]?[\d,]+", row)
-        if len(values) < 3:
-            raise RuntimeError("صف الذهب موجود لكن حقول Volume/OI غير مكتملة")
-        raw = values
-    else:
-        raw = [value for value in match.groups() if value]
+    if not row_match:
+        # Fallback for PDF extractors that wrap a table row over adjacent lines.
+        flat = re.sub(r"\\s+", " ", normalized)
+        row_match = re.search(
+            r"GC\\s+COMEX\\s+GOLD\\s+FUTURES(.*?)(?=\\b[A-Z]{2,4}\\s+[A-Z].{0,45}\\bFUTURES\\b|$)",
+            flat,
+            re.IGNORECASE,
+        )
+    if not row_match:
+        raise RuntimeError("التقرير وصل، لكن صف GC COMEX GOLD FUTURES غير موجود أو تغير تنسيقه")
+    row_text = re.sub(r"\\s+", " ", row_match.group(0)).strip()
+    raw = re.findall(r"(?<![A-Za-z])[+-]?[\\d,]+", row_match.group(1))
+    if len(raw) < 4:
+        raise RuntimeError("صف الذهب موجود لكن حقول Volume/OI غير مكتملة")
     numbers = [int(value.replace(",", "").replace("+", "")) for value in raw]
-    # The PDF's summary row contains product-level volume/OI fields. Preserve
-    # the raw row values and avoid assigning a field if the PDF layout is ambiguous.
+    bulletin_line = next((line for line in normalized.splitlines()
+                          if "PG02B" in line and re.search(r"\\b20\\d{2}\\b", line)), "")
+    date_match = re.search(
+        r"([A-Z][a-z]{2},?\\s+\\d{1,2}\\s+[A-Z][a-z]{2}\\s+20\\d{2})",
+        bulletin_line,
+    )
     return {
         "source": "CME COMEX Gold Futures — Daily Bulletin",
         "status": "ok",
-        "trade_date": next((m.group(1) for m in re.finditer(
-            r"(?:Trade Date|Date)\s*:?\s*([A-Za-z]{3,9},?\s+\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4})",
-            text, re.I)), None),
+        "trade_date": date_match.group(1) if date_match else None,
         "row_values": numbers,
-        "row_text": next((re.sub(r"\s+", " ", line).strip() for line in text.splitlines()
-                          if re.search(r"GC\s+COMEX\s+GOLD\s+FUTURES", line, re.I)), None),
+        "row_text": row_text[:700],
         "report_url": CME_BULLETIN_URL,
         "classification": "Daily COMEX futures volume/OI context; not intraday spot delta",
     }
