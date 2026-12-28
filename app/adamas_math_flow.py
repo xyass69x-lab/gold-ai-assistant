@@ -102,13 +102,15 @@ def adamas_brain_backtest_job(chat_id):
         lines = [
             "🧠 ADAMAS BRAIN — EXPERIMENTAL OOS",
             f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30",
-            "التسلسل: هيكل مؤكد ← سحب سيولة ← BOS/اندفاع ← عودة لمنطقة ← شمعة تأكيد",
+            "قواعد ADAMAS: HTF/MTF/LTF + VIDM/IDMT + سيولة + BOS/اندفاع + POI/OB/IMB/FIBO 0.70–0.85/FZ/BB/MB/RJB",
+            "IFC وBCD محسوبتان كسمات شموع OHLC تقريبية فقط؛ لا تثبتان تمويلاً بنكياً أو خبراً. بعض مناطق BB/MB/FZ/RJB تقريبية وتحتاج تحققاً بصرياً.",
             "الدخول: افتتاح الشمعة التالية | SL: ATR 1.2 | TP1: 2R (50%) | TP2: 2.5R | التكلفة: 0.05R | أقصى احتفاظ: 24 شمعة",
             f"صفقات OOS: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
             f"BUY: {result['buy']} | SELL: {result['sell']}",
             f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | Max DD: {result['max_drawdown_r']:.2f}R",
             f"شموع OOS المفحوصة: {result['oos_candles_evaluated']}",
             "توزيع مراحل المحرك: " + phase_text,
+            "عدد تحقق الأدلة في صفقات OOS: " + Object.entries(result.get("evidence_pass_counts", {})).map(([k,v]) => k + "=" + v).join(" | "),
             "هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.",
         ]
         core.send(chat_id, "\n".join(lines))
