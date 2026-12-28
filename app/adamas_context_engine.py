@@ -165,11 +165,16 @@ def analyze_adamas_context(bars,max_event_age=32):
         if d=="SELL" and bars[j]["high"]>max(x["high"] for x in bars[max(0,j-4):j]): internal=j
     diag["idmt_proxy_index"]=internal
     conflicts=[]
-    if structure not in (d,"NEUTRAL"): conflicts.append("LTF_STRUCTURE")
-    if mtf_bias not in (d,"NEUTRAL"): conflicts.append("MTF_H1")
-    if htf_bias not in (d,"NEUTRAL"): conflicts.append("HTF_H4")
+    # Preserve the original gate exactly: the selected primary structure
+    # (LTF, else H1, else H4) and the H4 bias can block an entry.
+    if structure not in (d,"NEUTRAL"):
+        primary_source = "LTF_STRUCTURE" if bias!="NEUTRAL" else ("MTF_H1_FALLBACK" if mtf_bias!="NEUTRAL" else "HTF_H4_FALLBACK")
+        conflicts.append(primary_source)
+    if htf_bias not in (d,"NEUTRAL") and "HTF_H4" not in conflicts:
+        conflicts.append("HTF_H4")
     if conflicts:
         diag["structure_conflict_reasons"]=conflicts
+        diag["all_timeframe_biases"]={"ltf":bias,"h1":mtf_bias,"h4":htf_bias}
         return {"side":None,"phase":"CONFLICTING_STRUCTURE","diagnostics":diag}
     piv=hs if d=="BUY" else ls
     prior=[p for p in piv if p["confirmed_at"]<=sweep["index"]]
@@ -256,9 +261,10 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
         if net is None:
             move=(bars[end]["close"]-entry)/risk if d=="BUY" else (entry-bars[end]["close"])/risk
             net=(1+.5*move if hit else move)-cost_r
+        simulated_exit = sl if outcome=="SL" else entry if outcome=="BE" else tp2 if outcome=="TP2" else bars[end]["close"]
         trades.append({"side":d,"entry_time":bars[ei]["timestamp"],"exit_time":bars[end]["timestamp"],
           "tp1_hit":hit,"outcome":outcome,"net_r":net,"phase":ph,"score":r["score"],
-          "entry":entry,"stop":sl,"tp1":tp1,"tp2":tp2,"exit_price":bars[end]["close"],
+          "entry":entry,"stop":sl,"tp1":tp1,"tp2":tp2,"exit_price":simulated_exit,
           "evidence":diag.get("evidence",{})})
         i=end+1
     wins=sum(t["net_r"] for t in trades if t["net_r"]>0); losses=abs(sum(t["net_r"] for t in trades if t["net_r"]<0))
