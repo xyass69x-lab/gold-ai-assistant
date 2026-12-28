@@ -76,6 +76,11 @@ def adamas_backtest_job(chat_id):
             f"الصفقات خارج العينة: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
             f"BUY: {result['buy']} | SELL: {result['sell']}",
             f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | DD: {result['max_drawdown_r']:.2f}R",
+            f"شموع OOS المفحوصة: {result.get('oos_candles_evaluated', 0)}",
+            "فحص الشروط (عدد مرات تحقق كل شرط):",
+            "BUY: " + " | ".join(f"{k}={v}" for k,v in result.get("condition_pass_counts", {}).get("BUY", {}).items()),
+            "SELL: " + " | ".join(f"{k}={v}" for k,v in result.get("condition_pass_counts", {}).get("SELL", {}).items()),
+            "درجات التوافق: " + " | ".join(f"{k}={v}" for k,v in result.get("score_buckets", {}).items()),
             "ملاحظة: محاكاة OHLC محافظة؛ عند لمس الوقف والهدف في الشمعة نفسها يُحتسب الوقف أولاً. النتائج لا تثبت ربحاً مستقبلياً.",
         ]
         core.send(chat_id, "\n".join(lines))
