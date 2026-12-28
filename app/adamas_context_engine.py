@@ -289,8 +289,20 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
     for t in trades:
         eq+=t["net_r"]; peak=max(peak,eq); dd=max(dd,peak-eq)
     counts={}
+    alignment_counts = {
+        "ltf_matches": 0, "h1_matches": 0, "h4_matches": 0,
+        "primary_structure_matches": 0, "h4_not_opposing": 0,
+        "all_three_aligned": 0, "matching_directional_timeframes_total": 0,
+    }
     for t in trades:
         for k,v in t["evidence"].items(): counts[k]=counts.get(k,0)+int(bool(v))
+        alignment = t.get("timeframe_alignment", {})
+        for key in ("ltf_matches", "h1_matches", "h4_matches",
+                    "primary_structure_matches", "h4_not_opposing", "all_three_aligned"):
+            alignment_counts[key] += int(bool(alignment.get(key, False)))
+        alignment_counts["matching_directional_timeframes_total"] += int(
+            alignment.get("matching_directional_timeframes", 0)
+        )
     return {"bars":len(bars),"split_index":split,"oos_candles_evaluated":sum(phases.values()),
       "phase_counts":phases,"structure_conflict_reasons":conflicts,"bos_rejection_reasons":bos_rejections,
       "trades":trades,"oos_trades":len(trades),
