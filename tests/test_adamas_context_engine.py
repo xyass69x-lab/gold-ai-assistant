@@ -31,7 +31,7 @@ class AdamasContextEngineTests(unittest.TestCase):
 
     def test_confirmed_pivot_is_not_available_before_right_bars(self):
         bars = make_bars(20)
-        bars[10]["high"] = 20
+        bars[10]["high"] = 3000
         highs, _ = _confirmed_pivots(bars[:12], left=2, right=2)
         self.assertFalse(any(x["index"] == 10 for x in highs))
         highs, _ = _confirmed_pivots(bars[:13], left=2, right=2)
