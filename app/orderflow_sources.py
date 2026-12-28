@@ -116,31 +116,31 @@ def fetch_cme_gold_daily() -> dict:
         text = "\n".join(page.extract_text() or "" for page in reader.pages)
     except Exception as exc:
         raise RuntimeError(f"تعذر قراءة PDF من CME: {str(exc)[:150]}")
-    normalized = text.replace("\\u00a0", " ")
+    normalized = text.replace("\u00a0", " ")
     row_match = re.search(
-        r"GC\\s+COMEX\\s+GOLD\\s+FUTURES([^\\n]*)",
+        r"GC\s+COMEX\s+GOLD\s+FUTURES([^\n]*)",
         normalized,
         re.IGNORECASE,
     )
     if not row_match:
         # Fallback for PDF extractors that wrap a table row over adjacent lines.
-        flat = re.sub(r"\\s+", " ", normalized)
+        flat = re.sub(r"\s+", " ", normalized)
         row_match = re.search(
-            r"GC\\s+COMEX\\s+GOLD\\s+FUTURES(.*?)(?=\\b[A-Z]{2,4}\\s+[A-Z].{0,45}\\bFUTURES\\b|$)",
+            r"GC\s+COMEX\s+GOLD\s+FUTURES(.*?)(?=\b[A-Z]{2,4}\s+[A-Z].{0,45}\bFUTURES\b|$)",
             flat,
             re.IGNORECASE,
         )
     if not row_match:
         raise RuntimeError("التقرير وصل، لكن صف GC COMEX GOLD FUTURES غير موجود أو تغير تنسيقه")
-    row_text = re.sub(r"\\s+", " ", row_match.group(0)).strip()
-    raw = re.findall(r"(?<![A-Za-z])[+-]?[\\d,]+", row_match.group(1))
+    row_text = re.sub(r"\s+", " ", row_match.group(0)).strip()
+    raw = re.findall(r"(?<![A-Za-z])[+-]?[\d,]+", row_match.group(1))
     if len(raw) < 4:
         raise RuntimeError("صف الذهب موجود لكن حقول Volume/OI غير مكتملة")
     numbers = [int(value.replace(",", "").replace("+", "")) for value in raw]
     bulletin_line = next((line for line in normalized.splitlines()
-                          if "PG02B" in line and re.search(r"\\b20\\d{2}\\b", line)), "")
+                          if "PG02B" in line and re.search(r"\b20\d{2}\b", line)), "")
     date_match = re.search(
-        r"([A-Z][a-z]{2},?\\s+\\d{1,2}\\s+[A-Z][a-z]{2}\\s+20\\d{2})",
+        r"([A-Z][a-z]{2},?\s+\d{1,2}\s+[A-Z][a-z]{2}\s+20\d{2})",
         bulletin_line,
     )
     return {
