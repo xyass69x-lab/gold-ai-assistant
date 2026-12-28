@@ -111,7 +111,7 @@ def adamas_brain_backtest_job(chat_id):
             "توزيع مراحل المحرك: " + phase_text,
             "هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.",
         ]
-        core.send(chat_id, "\\n".join(lines))
+        core.send(chat_id, "\n".join(lines))
     except Exception as exc:
         try:
             core.send(chat_id, "🧠 ADAMAS BRAIN — تعذر إكمال الاختبار: " + str(exc)[:250])
