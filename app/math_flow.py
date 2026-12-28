@@ -59,6 +59,11 @@ def init_db():
             dukascopy_last_ms INTEGER, ashare_date TEXT, ashare_close REAL,
             ashare_volume REAL, ashare_open_interest REAL,
             dukascopy_status TEXT NOT NULL, ashare_status TEXT NOT NULL)""")
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(source_observations)").fetchall()}
+        for name, kind in (("tick_pressure_pct", "REAL"), ("delta_proxy", "REAL"),
+                           ("liquidity_top_price", "REAL"), ("liquidity_top_size", "REAL")):
+            if name not in existing:
+                conn.execute(f"ALTER TABLE source_observations ADD COLUMN {name} {kind}")
         conn.commit()
 
 
@@ -907,7 +912,8 @@ def save_source_observation(result):
             sample_key, observed_at, dukascopy_ticks, avg_spread, bid_quote_volume,
             ask_quote_volume, quote_imbalance_pct, dukascopy_last_ms, ashare_date,
             ashare_close, ashare_volume, ashare_open_interest,
-            dukascopy_status, ashare_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            dukascopy_status, ashare_status, tick_pressure_pct, delta_proxy,
+            liquidity_top_price, liquidity_top_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
             sample_day, now_iso(),
             d.get("ticks") if d.get("status") == "ok" else None,
             d.get("avg_spread") if d.get("status") == "ok" else None,
@@ -916,9 +922,33 @@ def save_source_observation(result):
             d.get("quote_liquidity_imbalance_pct") if d.get("status") == "ok" else None,
             d.get("last_timestamp_ms") if d.get("status") == "ok" else None,
             latest.get("date"), latest.get("close"), latest.get("volume"),
-            latest.get("open_interest"), d.get("status", "error"), a.get("status", "error")
+            latest.get("open_interest"), d.get("status", "error"), a.get("status", "error"),
+            d.get("tick_pressure_pct") if d.get("status") == "ok" else None,
+            d.get("delta_proxy") if d.get("status") == "ok" else None,
+            (d.get("top_liquidity_levels") or [{}])[0].get("price"),
+            (d.get("top_liquidity_levels") or [{}])[0].get("total_size")
         ))
         inserted = cur.rowcount == 1
+        if not inserted:
+            conn.execute("""UPDATE source_observations SET
+                observed_at=?, dukascopy_ticks=?, avg_spread=?, bid_quote_volume=?,
+                ask_quote_volume=?, quote_imbalance_pct=?, dukascopy_last_ms=?,
+                ashare_date=?, ashare_close=?, ashare_volume=?, ashare_open_interest=?,
+                dukascopy_status=?, ashare_status=?, tick_pressure_pct=?, delta_proxy=?,
+                liquidity_top_price=?, liquidity_top_size=? WHERE sample_key=?""", (
+                now_iso(), d.get("ticks") if d.get("status") == "ok" else None,
+                d.get("avg_spread") if d.get("status") == "ok" else None,
+                d.get("bid_quote_volume") if d.get("status") == "ok" else None,
+                d.get("ask_quote_volume") if d.get("status") == "ok" else None,
+                d.get("quote_liquidity_imbalance_pct") if d.get("status") == "ok" else None,
+                d.get("last_timestamp_ms") if d.get("status") == "ok" else None,
+                latest.get("date"), latest.get("close"), latest.get("volume"),
+                latest.get("open_interest"), d.get("status", "error"), a.get("status", "error"),
+                d.get("tick_pressure_pct") if d.get("status") == "ok" else None,
+                d.get("delta_proxy") if d.get("status") == "ok" else None,
+                (d.get("top_liquidity_levels") or [{}])[0].get("price"),
+                (d.get("top_liquidity_levels") or [{}])[0].get("total_size"), sample_day
+            ))
         count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
         conn.commit()
     return inserted, count
@@ -929,18 +959,22 @@ def source_history_report():
         count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
         rows = conn.execute("""SELECT observed_at, quote_imbalance_pct, avg_spread,
             ashare_date, ashare_close, ashare_volume, ashare_open_interest,
-            dukascopy_status, ashare_status FROM source_observations
+            dukascopy_status, ashare_status, tick_pressure_pct, delta_proxy,
+            liquidity_top_price, liquidity_top_size FROM source_observations
             ORDER BY id DESC LIMIT 10""").fetchall()
     lines = ["📚 YASS MATH FLOW — سجل عينات المصادر",
              f"عدد الأيام المسجلة: {count}",
-             "الهدف الأولي: 20 يوماً مختلفاً قبل تقييم أي علاقة إحصائية.", ""]
+             "نبدأ الاختبار من أول عينة؛ وتتحسن موثوقية المقارنة مع تراكم الأيام والظروف المختلفة.", ""]
     if not rows:
         lines.append("لا توجد عينات بعد. أرسل /sources_test لجمع أول عينة.")
     for row in rows:
-        stamp, imb, spread, day, close, vol, oi, ds, ass = row
+        stamp, imb, spread, day, close, vol, oi, ds, ass, pressure, delta, liq_price, liq_size = row
         im = f"{imb:+.2f}%" if imb is not None else "—"
         sp = f"{spread:.5f}" if spread is not None else "—"
-        lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | spread {sp}")
+        pr = f"{pressure:+.1f}%" if pressure is not None else "—"
+        de = f"{delta:+.3f}" if delta is not None else "—"
+        liq = f"{liq_price:.1f} ({liq_size:.3f})" if liq_price is not None and liq_size is not None else "—"
+        lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | pressure {pr} | delta proxy {de} | top liquidity {liq} | spread {sp}")
         if day:
             lines.append(f"A-Share {day} | close {close} | Volume {vol} | OI {oi}")
     lines.extend(["", "سجل بحثي وصفي فقط؛ لا يصدر إشارات ولا يغير BUY/SELL."])
@@ -964,8 +998,11 @@ def run_free_sources_job(chat_id):
                 f"الحالة: متصل | عدد التغيرات: {d['ticks']}",
                 f"متوسط السبريد: {d['avg_spread']:.5f}",
                 f"حجم عروض Bid: {d['bid_quote_volume']:.3f} | Ask: {d['ask_quote_volume']:.3f}",
-                f"اختلال حجم عروض الأسعار: {imbalance:+.2f}%" if imbalance is not None else "اختلال الحجم: غير متاح",
-                "تنبيه: هذا اختلال أحجام عروض الأسعار المتاحة، وليس دلتا صفقات منفذة أو CVD.",
+                f"اختلال عروض Bid/Ask: {imbalance:+.2f}%" if imbalance is not None else "اختلال الحجم: غير متاح",
+                f"ضغط الحركة حسب اتجاه تغيّر السعر: {d['tick_pressure_pct']:+.2f}%" if d.get("tick_pressure_pct") is not None else "ضغط الحركة: غير متاح",
+                f"دلتا تقديرية موزونة بحجم عروض الأسعار: {d['delta_proxy']:+.3f}",
+                "أعلى تجمع سيولة معروض: " + (f"السعر {d['top_liquidity_levels'][0]['price']:.1f} | الحجم {d['top_liquidity_levels'][0]['total_size']:.3f}" if d.get("top_liquidity_levels") else "غير متاح"),
+                "تنبيه: الضغط والدلتا مؤشرات تقديرية من اتجاه تغيّر السعر وأحجام عروض Bid/Ask؛ ليست صفقات منفذة أو CVD. مستويات السيولة أحجام معروضة مجمعة وليست سيولة مضمونة.",
             ])
         else:
             lines.append("الحالة: تعذر الجلب — " + str(d.get("error", "غير معروف"))[:350])

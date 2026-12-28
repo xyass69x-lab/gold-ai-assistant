@@ -47,6 +47,10 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
         count = 0
         spread_sum = bid_vol_sum = ask_vol_sum = 0.0
         first_ts = last_ts = None
+        previous_mid = None
+        uptick_weight = downtick_weight = flat_weight = 0.0
+        delta_proxy = 0.0
+        liquidity_by_price = {}
         for file_path in files:
             with file_path.open(newline="", encoding="utf-8") as fh:
                 reader = csv.DictReader(fh)
@@ -68,12 +72,36 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
                     spread_sum += ask - bid
                     ask_vol_sum += av
                     bid_vol_sum += bv
+                    mid = (ask + bid) / 2.0
+                    weight = (av + bv) / 2.0
+                    if previous_mid is not None:
+                        if mid > previous_mid:
+                            uptick_weight += weight
+                            delta_proxy += weight
+                        elif mid < previous_mid:
+                            downtick_weight += weight
+                            delta_proxy -= weight
+                        else:
+                            flat_weight += weight
+                    previous_mid = mid
+                    # Aggregate displayed quote size into coarse $0.10 price bins.
+                    price_bin = round(mid * 10) / 10.0
+                    bucket = liquidity_by_price.setdefault(price_bin, [0.0, 0.0])
+                    bucket[0] += bv
+                    bucket[1] += av
                     first_ts = ts if first_ts is None else min(first_ts, ts)
                     last_ts = ts if last_ts is None else max(last_ts, ts)
         if not count:
             raise RuntimeError("Dukascopy لم يوفر ticks صالحة للفترة")
         total = ask_vol_sum + bid_vol_sum
         imbalance = ((bid_vol_sum - ask_vol_sum) / total * 100.0) if total else None
+        directional_total = uptick_weight + downtick_weight
+        tick_pressure = ((uptick_weight - downtick_weight) / directional_total * 100.0) if directional_total else None
+        top_liquidity = sorted(
+            ({"price": price, "bid_size": values[0], "ask_size": values[1],
+              "total_size": values[0] + values[1]} for price, values in liquidity_by_price.items()),
+            key=lambda x: x["total_size"], reverse=True
+        )[:5]
         return {
             "source": "Dukascopy XAUUSD ticks",
             "status": "ok",
@@ -83,6 +111,13 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
             "bid_quote_volume": bid_vol_sum,
             "ask_quote_volume": ask_vol_sum,
             "quote_liquidity_imbalance_pct": imbalance,
+            "tick_pressure_pct": tick_pressure,
+            "uptick_quote_weight": uptick_weight,
+            "downtick_quote_weight": downtick_weight,
+            "flat_quote_weight": flat_weight,
+            "delta_proxy": delta_proxy,
+            "delta_proxy_label": "tick-direction quote-size proxy; not executed trade delta",
+            "top_liquidity_levels": top_liquidity,
             "first_timestamp_ms": first_ts,
             "last_timestamp_ms": last_ts,
             "csv_files": len(files),
