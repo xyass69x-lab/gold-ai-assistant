@@ -75,6 +75,18 @@ def _timeframe_bias(bars, minimum=12):
     return _bias(bars)[0]
 
 
+def _last_completed_week_bias(weekly_bars):
+    """Use exactly one last completed W1 candle: close vs open."""
+    if not weekly_bars:
+        return "NEUTRAL"
+    candle = weekly_bars[-1]
+    if candle["close"] > candle["open"]:
+        return "BUY"
+    if candle["close"] < candle["open"]:
+        return "SELL"
+    return "NEUTRAL"
+
+
 def analyze_adamas_topdown(bars):
     """W1 -> D1 -> H4 -> H1 -> M30; only completed higher-timeframe bars."""
     if len(bars) < 500:
@@ -85,8 +97,9 @@ def analyze_adamas_topdown(bars):
     h4 = _aggregate(bars, 8)
     h1 = _aggregate(bars, 2)
 
+    weekly_candle = weekly[-1] if weekly else None
     biases = {
-        "w1": _timeframe_bias(weekly, 10),
+        "w1": _last_completed_week_bias(weekly),
         "d1": _timeframe_bias(daily, 30),
         "h4": _timeframe_bias(h4, 40),
         "h1": _timeframe_bias(h1, 40),
@@ -96,7 +109,13 @@ def analyze_adamas_topdown(bars):
         "timeframe_biases": biases,
         "completed_bars": {"w1": len(weekly), "d1": len(daily),
                            "h4": len(h4), "h1": len(h1), "m30": len(bars)},
-        "topdown_rule": "W1 directional; D1/H4/H1 must not oppose; M30 ADAMAS trigger must match W1",
+        "w1_reference": ({
+            "timestamp": weekly_candle["timestamp"],
+            "open": weekly_candle["open"],
+            "close": weekly_candle["close"],
+            "method": "single last completed weekly candle; close > open = BUY, close < open = SELL",
+        } if weekly_candle else None),
+        "topdown_rule": "Single last completed W1 candle direction; D1/H4/H1 must not oppose; M30 ADAMAS trigger must match W1",
     }
 
     weekly_side = biases["w1"]
