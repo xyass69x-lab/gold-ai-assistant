@@ -147,7 +147,7 @@ def analyze_adamas_pivot(bars, min_score=78):
         "bos": bos_up,
         "order_block_or_fvg": in_bull_ob or bull_fvg,
         "fibonacci_70_85": fib_buy,
-        "pivot_confluence": near_pivot and any(k.startswith(("S", "C")) or k == "PP" for k in pivot_hits),
+        "pivot_confluence": near_pivot and any(k in ("PP", "S1", "S2", "S3", "CS1", "CS2", "CS3", "CS4") for k in pivot_hits),
         "ltf_confirmation": bullish_confirm,
     }
     sell_checks = {
@@ -156,7 +156,7 @@ def analyze_adamas_pivot(bars, min_score=78):
         "bos": bos_down,
         "order_block_or_fvg": in_bear_ob or bear_fvg,
         "fibonacci_70_85": fib_sell,
-        "pivot_confluence": near_pivot and any(k.startswith(("R", "C")) or k == "PP" for k in pivot_hits),
+        "pivot_confluence": near_pivot and any(k in ("PP", "R1", "R2", "R3", "CR1", "CR2", "CR3", "CR4") for k in pivot_hits),
         "ltf_confirmation": bearish_confirm,
     }
     buy_score = round(100*sum(bool(x) for x in buy_checks)/len(buy_checks))
