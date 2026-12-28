@@ -11,6 +11,7 @@ from app import math_flow as core
 from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
 from app.adamas_context_engine import run_adamas_context_backtest
 from app.adamas_topdown_engine import run_adamas_topdown_backtest
+from app.precision_engine import run_report as run_precision_report
 
 
 def format_adamas_signal(s):
@@ -142,6 +143,23 @@ def adamas_brain_backtest_job(chat_id):
             pass
 
 
+
+def precision_test_job(chat_id):
+    """Run the independent Precision research report inside the existing bot."""
+    try:
+        report = run_precision_report()
+        if len(report) <= 3900:
+            core.send(chat_id, report)
+        else:
+            for start in range(0, len(report), 3900):
+                core.send(chat_id, report[start:start + 3900])
+    except Exception as exc:
+        try:
+            core.send(chat_id, "🧪 PRECISION TEST — تعذر إكمال الاختبار: " + str(exc)[:250])
+        except Exception:
+            pass
+
+
 def adamas_topdown_backtest_job(chat_id):
     """Independent W1-to-M5 research run; never changes live signal generation."""
     try:
@@ -227,6 +245,7 @@ async def setup_adamas_telegram():
             {"command": "backtest", "description": "اختبار ADAMAS فقط خارج العينة"},
             {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
             {"command": "topdownbacktest", "description": "اختبار تأكيدات الفريمات ودخول واحد"},
+            {"command": "precision_test", "description": "اختبار YASS Precision البحثي"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
     except Exception as exc:
@@ -245,6 +264,10 @@ for route in core.app.routes:
                 chat_id = str((message.get("chat") or {}).get("id", ""))
                 command = str(message.get("text", "")).strip().split()
                 cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/precision_test":
+                    background_tasks.add_task(precision_test_job, chat_id)
+                    core.send(chat_id, "🧪 بدأ اختبار YASS Precision — بحث مستقل لا يغيّر إشارات ADAMAS الحية. سأرسل التقرير عند اكتماله.")
+                    return {"ok": True}
                 if chat_id and cmd == "/brainbacktest":
                     background_tasks.add_task(adamas_brain_backtest_job, chat_id)
                     core.send(chat_id, "🧠 بدأ اختبار ADAMAS BRAIN — EXPERIMENTAL على عينة M30 مع تقسيم زمني 70/30. سأرسل التقرير عند اكتماله.")
