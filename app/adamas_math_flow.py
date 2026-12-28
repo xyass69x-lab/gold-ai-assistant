@@ -10,6 +10,7 @@ from fastapi import BackgroundTasks, Request
 from app import math_flow as core
 from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
 from app.adamas_context_engine import run_adamas_context_backtest
+from app.adamas_topdown_engine import run_adamas_topdown_backtest
 
 
 def format_adamas_signal(s):
@@ -140,6 +141,63 @@ def adamas_brain_backtest_job(chat_id):
             pass
 
 
+def adamas_topdown_backtest_job(chat_id):
+    """Independent W1-to-M30 research run; never changes live signal generation."""
+    try:
+        bars = core.fetch_adamas_brain_bars(target_bars=5000)
+        result = run_adamas_topdown_backtest(bars, cost_r=0.05, max_hold=24)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        phases = result.get("phase_counts", {})
+        phase_text = " | ".join(f"{k}={v}" for k, v in phases.items()) or "لا توجد مراحل"
+        bias_lines = []
+        for frame, values in result.get("timeframe_bias_counts", {}).items():
+            bias_lines.append(
+                f"{frame}: BUY={values.get('BUY',0)} | SELL={values.get('SELL',0)} | NEUTRAL={values.get('NEUTRAL',0)}"
+            )
+        lines = [
+            "🧭 ADAMAS TOP-DOWN BRAIN — EXPERIMENTAL OOS",
+            f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30 | شموع OOS: {result['oos_candles_evaluated']}",
+            "التسلسل: W1 اتجاه السوق → D1 تأكيد/حياد → H4 → H1 → M30 زناد ADAMAS",
+            "القاعدة: W1 لازم يكون واضحاً؛ D1/H4/H1 لا تعاكسه؛ وإشارة M30 لازم توافق اتجاه W1. الحياد في الفريمات الوسيطة مسموح.",
+            "الدخول: افتتاح الشمعة التالية | SL ATR 1.2 | TP1 2R (50%) | TP2 2.5R | تكلفة 0.05R | أقصى احتفاظ 24 شمعة",
+            f"صفقات OOS: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
+            f"BUY: {result['buy']} | SELL: {result['sell']}",
+            f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | Max DD: {result['max_drawdown_r']:.2f}R",
+            "اتجاهات الفريمات خلال فحوص OOS:",
+            *bias_lines,
+            "مراحل المحرك: " + phase_text,
+            "التعارضات مع اتجاه W1: " + (" | ".join(f"{k}={v}" for k,v in result.get("topdown_conflicts", {}).items()) or "لا يوجد"),
+            f"فجوات بيانات M30: {result.get('m30_gap_count',0)}",
+        ]
+        for n, trade in enumerate(result.get("trades", []), 1):
+            entry_time = datetime.fromtimestamp(trade["entry_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            exit_time = datetime.fromtimestamp(trade["exit_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            biases = trade.get("timeframe_biases", {})
+            lines.append(
+                f"صفقة {n}: {trade['side']} | W1 {biases.get('w1')} D1 {biases.get('d1')} "
+                f"H4 {biases.get('h4')} H1 {biases.get('h1')} | دخول {trade['entry']:.3f} "
+                f"| SL {trade['stop']:.3f} | TP1 {trade['tp1']:.3f} | TP2 {trade['tp2']:.3f} "
+                f"| خروج {trade['exit_price']:.3f} | {trade['outcome']} | {trade['net_r']:+.2f}R "
+                f"| TP1={'نعم' if trade['tp1_hit'] else 'لا'} | {entry_time} → {exit_time}"
+            )
+        lines.append(
+            "اختبار بحثي مستقل مبني على OHLC فقط؛ لا يثبت تدفقات مؤسسية أو أوامر بنكية. "
+            "لا يغير إشارات YASS MATH FLOW الحية، ولا يعتمد قبل مراجعة النتائج."
+        )
+        message = "\n".join(lines)
+        if len(message) <= 3900:
+            core.send(chat_id, message)
+        else:
+            for start in range(0, len(message), 3900):
+                core.send(chat_id, message[start:start + 3900])
+    except Exception as exc:
+        try:
+            core.send(chat_id, "🧭 ADAMAS TOP-DOWN — تعذر إكمال الاختبار: " + str(exc)[:250])
+        except Exception:
+            pass
+
+
 # Patch only the MATH FLOW app's active decision function. YASS PRIME AI is untouched.
 core.evaluate_once = evaluate_adamas_once
 core.format_signal = format_adamas_signal
@@ -158,6 +216,7 @@ async def setup_adamas_telegram():
             {"command": "history", "description": "آخر الإشارات"},
             {"command": "backtest", "description": "اختبار ADAMAS فقط خارج العينة"},
             {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
+            {"command": "topdownbacktest", "description": "اختبار الاتجاه من الأسبوعي إلى M30"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
     except Exception as exc:
@@ -180,12 +239,16 @@ for route in core.app.routes:
                     background_tasks.add_task(adamas_brain_backtest_job, chat_id)
                     core.send(chat_id, "🧠 بدأ اختبار ADAMAS BRAIN — EXPERIMENTAL على عينة M30 مع تقسيم زمني 70/30. سأرسل التقرير عند اكتماله.")
                     return {"ok": True}
+                if chat_id and cmd == "/topdownbacktest":
+                    background_tasks.add_task(adamas_topdown_backtest_job, chat_id)
+                    core.send(chat_id, "🧭 بدأ اختبار ADAMAS TOP-DOWN من W1 إلى M30 على عينة 5,000 شمعة. هذا اختبار بحثي مستقل ولا يغير الإشارات الحية.")
+                    return {"ok": True}
                 if chat_id and cmd == "/backtest":
                     background_tasks.add_task(adamas_backtest_job, chat_id)
                     core.send(chat_id, "بدأ اختبار ADAMAS فقط خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
                     return {"ok": True}
                 if chat_id and cmd == "/help":
-                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار الاتجاه من الأسبوعي إلى M30\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
                     return {"ok": True}
             except Exception:
                 pass
