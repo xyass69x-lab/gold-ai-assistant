@@ -106,7 +106,8 @@ def _zones(bars,bos_i,d,atr,sweep_extreme=None):
         zones.append({"type":"FIBO_70_85","low":min(lo,hi),"high":max(lo,hi)})
     # Flip / breaker / mitigation proxy: prior broken swing zone retested.
     broken=bars[bos_i-1] if bos_i>0 else bars[bos_i]
-    zones.append({"type":"FZ_PROXY","low":broken["low"],"high":broken["high"]})\n    zones.append({"type":"BB_PROXY" if d=="BUY" else "MB_PROXY","low":broken["low"],"high":broken["high"]})
+    zones.append({"type":"FZ_PROXY","low":broken["low"],"high":broken["high"]})
+    zones.append({"type":"BB_PROXY" if d=="BUY" else "MB_PROXY","low":broken["low"],"high":broken["high"]})
     # Rejection block proxy: long wick at the retest.
     return zones
 
