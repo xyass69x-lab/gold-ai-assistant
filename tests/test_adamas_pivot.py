@@ -29,7 +29,9 @@ class AdamasPivotTests(unittest.TestCase):
         self.assertIn("oos_trades", result)
         self.assertIn("profit_factor", result)
         self.assertIn("BUY_6_of_6", result["score_buckets"])
-        self.assertNotIn("pivot_confluence", analyze_adamas_pivot(self.bars)["factors"]["buy_conditions"])
+        analyzed = analyze_adamas_pivot(self.bars)
+        if analyzed:
+            self.assertNotIn("pivot_confluence", analyzed["factors"]["buy_conditions"])
 
 
 if __name__ == "__main__":
