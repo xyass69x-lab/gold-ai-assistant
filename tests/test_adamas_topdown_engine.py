@@ -24,7 +24,7 @@ class AdamasTopDownTests(unittest.TestCase):
         bars = make_week_bars(3)
         weekly = _aggregate_calendar(bars, 7 * 86400)
         self.assertEqual(len(weekly), 3)
-        self.assertTrue(all(int(x["timestamp"]) % 604800 == 0 for x in weekly))
+        self.assertTrue(all(datetime.fromtimestamp(x["timestamp"], timezone.utc).weekday() == 0 for x in weekly))
 
     def test_partial_week_is_not_used(self):
         bars = make_week_bars(2)[:-1]
