@@ -887,6 +887,41 @@ def run_asian_week_job(chat_id):
 
 
 
+def run_structural_sides_job(chat_id):
+    """Compare BUY and SELL separately using the frozen Structural OOS setup."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_structural_oos_audit(bars, cost_r=0.05)
+        lines = [
+            "🧪 YASS MATH FLOW — مقارنة BUY وSELL | Structural OOS",
+            f"العينة: {result['bars']} شمعة M30 | آخر 30% زمنياً | {result['trades']} صفقة",
+            "الإعداد ثابت: Strict | SL ATR 1.2 | TP1 2.0R | TP2 2.5R | تكلفة 0.05R",
+            ""
+        ]
+        for side, label in (("buy_stats", "🟢 BUY"), ("sell_stats", "🔴 SELL")):
+            stats = result[side]
+            pf = stats["profit_factor"]
+            pf_text = f"{pf:.2f}" if pf is not None else "—"
+            wr = f"{stats['win_rate']:.1f}%" if stats["win_rate"] is not None else "—"
+            lines.extend([
+                f"{label}",
+                f"الصفقات: {stats['trades']} | TP1 hit: {stats['wins']} | خسارة قبل TP1: {stats['losses']} | وقت/خروج زمني: {stats['time']}",
+                f"نسبة الفوز المحسوبة: {wr} | صافي النتيجة: {stats['net_r']:+.2f}R",
+                f"PF: {pf_text} | أقصى تراجع: {stats['max_drawdown_r']:.2f}R",
+                ""
+            ])
+        lines.extend([
+            f"الإجمالي للتحقق: {result['net_r']:+.2f}R | PF {result['profit_factor']:.2f} | DD {result['max_drawdown_r']:.2f}R",
+            "ملاحظة: تقسيم تاريخي وصفي لعينة OOS صغيرة؛ لا يثبت أفضلية مستقبلية ولا يغيّر محرك الإشارات."
+        ])
+        send(chat_id, "\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "تعذر إكمال مقارنة BUY/SELL: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 def run_structural_audit_job(chat_id):
     """Send the trade-by-trade OOS ledger for the frozen Structural configuration."""
     try:
@@ -990,6 +1025,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
+            "/structural_sides — مقارنة BUY وSELL منفصلين لنفس الإعداد\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
             "/asian_week — اختبار أسبوع 14–18 ديسمبر 2026\n"
             "/testalert — اختبار التنبيه\n"
@@ -1069,6 +1105,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/structural_detail":
         background_tasks.add_task(run_structural_audit_job, chat_id)
         reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
+    elif cmd == "/structural_sides":
+        background_tasks.add_task(run_structural_sides_job, chat_id)
+        reply = "بدأت مقارنة BUY وSELL منفصلين على نفس عينة OOS والإعداد المثبت 🧪\nسأرسل الإحصاءات لكل اتجاه. لم يتغير المحرك الحي."
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
