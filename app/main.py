@@ -198,6 +198,8 @@ ENGINE_STATE = {
 }
 ENGINE_TASK = None
 ENGINE_POLL_SECONDS = max(30, min(60, int(os.getenv("ENGINE_POLL_SECONDS", "60"))))
+# Keep the Telegram bot available while trading strategy execution is paused.
+SIGNALS_ENABLED = os.getenv("SIGNALS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
 def validate_signal(s: Signal) -> float:
@@ -736,6 +738,14 @@ def run_engine_once():
 
 async def engine_loop():
     while True:
+        if not SIGNALS_ENABLED:
+            ENGINE_STATE.update({
+                "status": "paused",
+                "message": "تم إيقاف استراتيجية التداول مؤقتاً بطلب المستخدم؛ البوت وأوامر Telegram ما زالت تعمل",
+                "last_error": None,
+            })
+            await asyncio.sleep(ENGINE_POLL_SECONDS)
+            continue
         try:
             await asyncio.to_thread(run_engine_once)
         except Exception as exc:
@@ -824,6 +834,8 @@ async def tradingview_webhook(token: str, request: Request):
     expected = os.getenv("WEBHOOK_TOKEN", "").strip()
     if not expected or not hmac.compare_digest(token, expected):
         raise HTTPException(401, "Unauthorized")
+    if not SIGNALS_ENABLED:
+        raise HTTPException(503, "Trading signals are temporarily disabled")
 
     content_length = request.headers.get("content-length")
     if content_length and content_length.isdigit() and int(content_length) > 16_384:
