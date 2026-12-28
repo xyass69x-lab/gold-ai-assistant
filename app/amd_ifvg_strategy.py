@@ -244,34 +244,47 @@ def _stats(trades, sample):
     }
 
 
-def run_backtest(bars, config=None):
-    cfg = {**DEFAULTS, **(config or {})}
-    # Chronological split; OOS signals are computed only from bars available up to each index.
-    split = int(len(bars) * 0.70)
-    groups = {"full": [], "train": [], "out_of_sample": []}
-    i = max(40, cfg["range_bars"] + 15)
-    while i < len(bars) - 1:
+def _run_range(bars, cfg, start_i, end_i):
+    """Run one isolated chronological segment; trades cannot cross its boundary."""
+    trades = []
+    i = max(start_i, 40, cfg["range_bars"] + 15)
+    segment_last = end_i - 1
+    while i < segment_last:
         signal = _find_setup(bars[:i + 1], i, cfg)
         if not signal:
             i += 1
             continue
         entry_i = i + 1
-        trade = _simulate(bars, entry_i, signal, cfg, max_end=(split - 1 if i < split else len(bars) - 1))
+        if entry_i > segment_last:
+            break
+        trade = _simulate(bars, entry_i, signal, cfg, max_end=segment_last)
         trade["side"] = signal["side"]
         trade["entry_index"] = entry_i
-        groups["full"].append(trade)
-        if i < split and entry_i < split:
-            groups["train"].append(trade)
-        elif i >= split:
-            groups["out_of_sample"].append(trade)
-        i = trade["exit_index"] + 1
+        trades.append(trade)
+        i = max(entry_i, trade["exit_index"] + 1)
+    return trades
+
+
+def run_backtest(bars, config=None):
+    cfg = {**DEFAULTS, **(config or {})}
+    if len(bars) < 80:
+        raise ValueError("نحتاج 80 شمعة M30 مغلقة على الأقل")
+    ordered = sorted(bars, key=lambda x: x["timestamp"])
+    split = int(len(ordered) * 0.70)
+    full_trades = _run_range(ordered, cfg, 0, len(ordered))
+    train_trades = _run_range(ordered, cfg, 0, split)
+    oos_trades = _run_range(ordered, cfg, split, len(ordered))
     return {
         "strategy": "AMD + IFVG only",
         "cost_r": cfg["cost_r"],
-        "split": "chronological 70% train / 30% out-of-sample",
-        **{k: _stats(v, len(bars)) for k, v in groups.items()},
+        "split": "chronological 70% train / 30% out-of-sample; isolated segment simulations",
+        **{
+            "full": _stats(full_trades, len(ordered)),
+            "train": _stats(train_trades, split),
+            "out_of_sample": _stats(oos_trades, len(ordered) - split),
+        },
         "by_side": {
-            side: _stats([t for t in groups["full"] if t["side"] == side], len(bars))
+            side: _stats([t for t in full_trades if t["side"] == side], len(ordered))
             for side in ("BUY", "SELL")
         },
     }
