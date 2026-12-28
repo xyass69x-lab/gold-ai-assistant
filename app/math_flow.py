@@ -309,6 +309,7 @@ async def setup_telegram():
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
         {"command":"ymfbacktest","description":"اختبار تاريخي مستقل لـ YASS MATH FLOW"},
+        {"command":"fib_backtest","description":"اختبار Fibonacci + Supply/Demand + AVWAP"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
     try:
