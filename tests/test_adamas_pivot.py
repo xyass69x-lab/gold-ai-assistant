@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from app.adamas_pivot import _daily_pivots, run_adamas_backtest, analyze_adamas_pivot
+from app.adamas_pivot import run_adamas_backtest, analyze_adamas_pivot
 
 
 class AdamasPivotTests(unittest.TestCase):
@@ -18,21 +18,6 @@ class AdamasPivotTests(unittest.TestCase):
                 "close": close,
             })
 
-    def test_classic_and_camarilla_pivots(self):
-        pivots = _daily_pivots(self.bars, datetime.fromtimestamp(
-            self.bars[-1]["timestamp"], timezone.utc).date())
-        self.assertIn("PP", pivots)
-        self.assertIn("R1", pivots)
-        self.assertIn("S1", pivots)
-        self.assertIn("CR4", pivots)
-        self.assertIn("CS4", pivots)
-        current_day = datetime.fromtimestamp(self.bars[-1]["timestamp"], timezone.utc).date()
-        previous = [x for x in self.bars if datetime.fromtimestamp(x["timestamp"], timezone.utc).date() < current_day]
-        prior_day = datetime.fromtimestamp(previous[-1]["timestamp"], timezone.utc).date()
-        rows = [x for x in previous if datetime.fromtimestamp(x["timestamp"], timezone.utc).date() == prior_day]
-        h, l, close = max(x["high"] for x in rows), min(x["low"] for x in rows), rows[-1]["close"]
-        self.assertAlmostEqual(pivots["PP"], (h + l + close) / 3)
-
     def test_analyzer_is_safe_on_valid_ohlc(self):
         result = analyze_adamas_pivot(self.bars)
         self.assertTrue(result is None or result.get("side") in (None, "BUY", "SELL"))
@@ -43,6 +28,10 @@ class AdamasPivotTests(unittest.TestCase):
         self.assertEqual(result["split_index"], int(len(self.bars) * .70))
         self.assertIn("oos_trades", result)
         self.assertIn("profit_factor", result)
+        self.assertIn("BUY_6_of_6", result["score_buckets"])
+        analyzed = analyze_adamas_pivot(self.bars)
+        if analyzed:
+            self.assertNotIn("pivot_confluence", analyzed["factors"]["buy_conditions"])
 
 
 if __name__ == "__main__":
