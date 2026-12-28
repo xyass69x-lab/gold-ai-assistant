@@ -1,7 +1,7 @@
 import unittest
 from datetime import datetime, timezone
 
-from app.adamas_topdown_engine import _aggregate_calendar, analyze_adamas_topdown
+from app.adamas_topdown_engine import _aggregate_calendar, _last_completed_week_bias, analyze_adamas_topdown
 
 
 def make_week_bars(weeks=4):
@@ -25,6 +25,17 @@ def make_week_bars(weeks=4):
 
 
 class AdamasTopDownTests(unittest.TestCase):
+    def test_weekly_bias_uses_only_one_last_completed_candle(self):
+        weekly = [
+            {"timestamp": 1, "open": 100, "close": 90, "high": 101, "low": 89},
+            {"timestamp": 2, "open": 90, "close": 95, "high": 96, "low": 89},
+        ]
+        self.assertEqual(_last_completed_week_bias(weekly), "BUY")
+        self.assertEqual(_last_completed_week_bias([weekly[0]]), "SELL")
+        self.assertEqual(_last_completed_week_bias([]), "NEUTRAL")
+        doji = {"timestamp": 3, "open": 95, "close": 95, "high": 96, "low": 94}
+        self.assertEqual(_last_completed_week_bias([doji]), "NEUTRAL")
+
     def test_weekly_aggregation_accepts_normal_gold_weekend_closure(self):
         bars = make_week_bars(4)
         weekly = _aggregate_calendar(bars, 7 * 86400)
