@@ -1065,6 +1065,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
+            "/sources_test — فحص Dukascopy وCME المجاني\n"
             "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
             "/structural_sides — مقارنة BUY وSELL منفصلين لنفس الإعداد\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
