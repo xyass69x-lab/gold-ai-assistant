@@ -307,7 +307,7 @@ async def setup_telegram():
         {"command":"math","description":"تفاصيل عوامل التحليل"},
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
-        {"command":"backtest","description":"اختبار تاريخي للمعادلات"},
+        {"command":"ymfbacktest","description":"اختبار تاريخي مستقل لـ YASS MATH FLOW"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
     try:
@@ -411,7 +411,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/start — تشغيل وربط البوت\n/status — حالة المحرك والبيانات\n"
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
-            "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
+            "/ymfbacktest — اختبار تاريخي مبدئي للمعادلات\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -466,7 +466,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         with closing(db()) as conn:
             rows = conn.execute("SELECT side,entry,stop,tp1,tp2,score,created_at FROM signals ORDER BY id DESC LIMIT 10").fetchall()
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
-    elif cmd == "/backtest":
+    elif cmd == "/ymfbacktest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
     elif cmd == "/testalert":
