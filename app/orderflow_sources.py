@@ -34,7 +34,8 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
         raise ValueError("اختبار Dukascopy محدود من يوم إلى 3 أيام لتجنب تنزيل ضخم")
     today = dt.datetime.now(dt.timezone.utc).date()
     end = today
-    start = end - dt.timedelta(days=days)
+    # Include weekend gaps so the range contains the latest completed trading day.
+    start = end - dt.timedelta(days=max(days + 2, 3))
     with tempfile.TemporaryDirectory(prefix="mathflow_duka_") as tmp:
         cmd = [
             "dukascopy-node", "-i", "xauusd", "-from", start.isoformat(),
