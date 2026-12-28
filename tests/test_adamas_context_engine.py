@@ -5,6 +5,7 @@ from app.adamas_context_engine import (
     analyze_adamas_context,
     run_adamas_context_backtest,
     _confirmed_pivots,
+    _aggregate,
 )
 
 
@@ -36,6 +37,22 @@ class AdamasContextEngineTests(unittest.TestCase):
         self.assertFalse(any(x["index"] == 10 for x in highs))
         highs, _ = _confirmed_pivots(bars[:13], left=2, right=2)
         self.assertTrue(any(x["index"] == 10 for x in highs))
+
+
+    def test_timeframe_aggregation_uses_utc_clock_boundaries(self):
+        bars = make_bars(20)
+        # Shift the sample start by one M30 candle: array-offset grouping
+        # would create false H1/H4 candles crossing real clock boundaries.
+        for bar in bars:
+            bar["timestamp"] += 1800
+        h1 = _aggregate(bars, 2)
+        h4 = _aggregate(bars, 8)
+        self.assertTrue(h1)
+        self.assertTrue(h4)
+        self.assertEqual(h1[0]["timestamp"] % 3600, 0)
+        self.assertEqual(h4[0]["timestamp"] % 14400, 0)
+        self.assertEqual(h1[0]["timestamp"], bars[1]["timestamp"])
+        self.assertEqual(h4[0]["timestamp"], bars[7]["timestamp"])
 
     def test_analyzer_returns_diagnostic_phase_without_forcing_trade(self):
         result = analyze_adamas_context(make_bars())
