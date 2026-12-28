@@ -894,7 +894,6 @@ def run_free_sources_job(chat_id):
     try:
         result = run_free_source_check()
         d = result["dukascopy"]
-        c = result["cme"]
         a = result["ashare"]
         lines = [
             "🧪 YASS MATH FLOW — فحص مصادر البيانات المجانية",
@@ -912,18 +911,6 @@ def run_free_sources_job(chat_id):
             ])
         else:
             lines.append("الحالة: تعذر الجلب — " + str(d.get("error", "غير معروف"))[:350])
-        lines.extend(["", "2) CME / COMEX — Gold Futures Volume & Open Interest"])
-        if c.get("status") == "ok":
-            lines.extend([
-                "الحالة: التقرير الرسمي متاح",
-                "المصدر: CME Daily Bulletin — COMEX Gold Futures",
-                "قيم صف الذهب كما وردت في التقرير: " + ", ".join(str(x) for x in c.get("row_values", [])),
-                "صف التقرير: " + str(c.get("row_text") or "راجع القيم المستخرجة أعلاه")[:500],
-                "رابط التقرير: " + str(c.get("report_url", "")),
-                "تنبيه: بيانات عقود آجلة يومية للسياق، وليست دلتا لحظية للذهب الفوري."
-            ])
-        else:
-            lines.append("الحالة: تعذر القراءة — " + str(c.get("error", "غير معروف"))[:350])
         lines.extend(["", "3) A-Share Data API — COMEX Gold Futures (fuGC)"])
         if a.get("status") == "ok":
             latest = a["latest"]
@@ -1084,7 +1071,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
-            "/sources_test — فحص Dukascopy وCME وA-Share المجانية\n"
+            "/sources_test — فحص Dukascopy وA-Share المجانية\n"
             "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
             "/structural_sides — مقارنة BUY وSELL منفصلين لنفس الإعداد\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
@@ -1165,7 +1152,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
     elif cmd == "/sources_test":
         background_tasks.add_task(run_free_sources_job, chat_id)
-        reply = "بدأ فحص Dukascopy وCME وA-Share بالبيانات المجانية المتاحة 🧪\nسأرسل حالة كل مصدر هنا. هذا اختبار بحثي ولا يغيّر المحرك الحي."
+        reply = "بدأ فحص Dukascopy وA-Share بالبيانات المجانية المتاحة 🧪\nسأرسل حالة كل مصدر هنا. هذا اختبار بحثي ولا يغيّر المحرك الحي."
     elif cmd == "/structural_detail":
         background_tasks.add_task(run_structural_audit_job, chat_id)
         reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
