@@ -222,23 +222,24 @@ def broadcast(message):
 
 
 def format_signal(s):
-    side = "شراء 🟢" if s["side"]=="BUY" else "بيع 🔴"
-    f = s["factors"]
-    return (f"🧮 {APP_NAME}\n"
-        f"━━━━━━━━━━━━━━\n"
-        f"الأصل: XAU/USD\nالاتجاه: {side}\nالإطار: M30\n"
-        f"الدخول المرجعي: {s['entry']:.3f}\nوقف الخسارة: {s['stop']:.3f}\n"
-        f"TP1: {s['tp1']:.3f}\nTP2: {s['tp2']:.3f}\n"
-        f"قوة الأدلة الرياضية: {s['score']}/100 (ليست نسبة ربح)\n"
-        f"━━━━━━━━━━━━━━\n"
-        f"الاتجاه: {f['trend']}\nRSI: {f['rsi']} | الزخم: {f['momentum']}\n"
-        f"البنية: {f.get('structure','—')}\nضغط الإغلاق: {f.get('candle_pressure_proxy','—')}%\n"
-        f"كفاءة الحركة: {f['efficiency']} | نظام التذبذب: {f['volatility_ratio']}\n"
-        f"سحب السيولة: {f.get('liquidity_sweep','غير متاح')}\n"
-        f"ضغط الشمعة التقديري: {f.get('candle_pressure_proxy','—')}\n"
-        f"المصدر: Twelve Data XAU/USD Spot — OHLC\n"
-        f"وقت الشمعة: {s['candle_at']}\n"
-        f"تنبيه تحليلي فقط — التنفيذ يدوي، ولا توجد ضمانات للربح.")
+    side = "شراء 🟢" if s["side"] == "BUY" else "بيع 🔴"
+    f = s.get("factors", {})
+    zone = f.get("ifvg_zone", ["—", "—"])
+    return (
+        f"🧮 {APP_NAME} — AMD + IFVG ONLY\\n"
+        f"━━━━━━━━━━━━━━\\n"
+        f"الأصل: XAU/USD\\nالاتجاه: {side}\\nالإطار: M30\\n"
+        f"الدخول المرجعي: {s['entry']:.3f}\\nوقف الخسارة: {s['stop']:.3f}\\n"
+        f"TP1: {s['tp1']:.3f}\\nTP2: {s['tp2']:.3f}\\n"
+        f"━━━━━━━━━━━━━━\\n"
+        f"التسلسل: تجميع → تلاعب → IFVG → إعادة اختبار → توزيع\\n"
+        f"سحب السيولة: {f.get('manipulation', '—')}\\n"
+        f"منطقة IFVG: {zone[0]} — {zone[1]}\\n"
+        f"تأكيد التوزيع: جسم الشمعة {f.get('distribution_body_atr', '—')} ATR\\n"
+        f"المصدر: Twelve Data XAU/USD Spot — OHLC\\n"
+        f"وقت الشمعة: {s['candle_at']}\\n"
+        f"تنبيه تحليلي فقط — التنفيذ يدوي، ولا توجد ضمانات للربح."
+    )
 
 
 def store_signal(s):
