@@ -37,7 +37,7 @@ class QuantEngineTests(unittest.TestCase):
         self.assertIn("by_side",result)
 
     def test_diagnostics_reports_thresholds_and_walk_forward(self):
-        result=run_quant_diagnostics(self._bars(330))
+        result=run_quant_diagnostics(self._bars(360))
         self.assertIn("score_ge_78",result["counts"])
         self.assertEqual(set(result["threshold_sweep"]), {"65","70","75","78"})
         self.assertIn("out_sample_trades",result["walk_forward"])
