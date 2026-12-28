@@ -12,6 +12,7 @@ from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
 from app.adamas_context_engine import run_adamas_context_backtest
 from app.adamas_topdown_engine import run_adamas_topdown_backtest
 from app.precision_engine import run_report as run_precision_report
+from app.strategy_lab import run_structural_fixed_points_test
 
 
 def format_adamas_signal(s):
@@ -160,6 +161,32 @@ def precision_test_job(chat_id):
             pass
 
 
+def structural_fixed_points_job(chat_id):
+    try:
+        bars = core.fetch_backtest_bars()
+        result = run_structural_fixed_points_test(bars, max_hold=24)
+        def fmt(label, stats):
+            pf = stats['profit_factor']
+            pf_text = f"{pf:.2f}" if pf is not None else '—'
+            return (
+                f"{label}: {stats['trades']} صفقة | TP1 {stats['tp1']} | TP2 {stats['tp2']} | TP3 {stats['tp3']}\\n"
+                f"الصافي {stats['net_usd']:+.2f}$ ({stats['net_r']:+.2f}R) | PF {pf_text} | DD {stats['max_drawdown_r']:.2f}R | BUY {stats['buy']} / SELL {stats['sell']}"
+            )
+        report = (
+            '🧪 STRUCTURAL BREAKOUT RETEST — FIXED POINTS TEST\\n'
+            f"البيانات: {result['bars']} شمعة M30\\n"
+            'نفس قواعد وإشارات Structural Breakout Retest دون تغيير.\\n'
+            'SL ثابت 120 نقطة ($12) | TP1 100 نقطة ($10) | TP2 150 نقطة ($15) | TP3 250 نقطة ($25)\\n'
+            'تقسيم متساوٍ: ثلث لكل هدف | الوقف لا يتحرك | دخول افتتاح الشمعة التالية | أقصى احتفاظ 24 شمعة\\n'
+            'محاكاة OHLC محافظة: إذا لمس الوقف والهدف في الشمعة نفسها يُحتسب الوقف أولاً.\\n'
+            'لا تشمل النتائج السبريد أو الانزلاق أو العمولة.\\n'
+            '━━━━━━━━━━━━━━━━━━\\n' + fmt('FULL', result['full']) + '\\n' + fmt('TRAIN', result['train']) + '\\n' + fmt('OOS', result['oos'])
+        )
+        for start in range(0, len(report), 3900):
+            core.send(chat_id, report[start:start+3900])
+    except Exception as exc:
+        core.send(chat_id, 'تعذر إكمال اختبار النقاط الثابتة: ' + str(exc)[:250])
+
 def adamas_topdown_backtest_job(chat_id):
     """Independent W1-to-M5 research run; never changes live signal generation."""
     try:
@@ -246,6 +273,7 @@ async def setup_adamas_telegram():
             {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
             {"command": "topdownbacktest", "description": "اختبار تأكيدات الفريمات ودخول واحد"},
             {"command": "precision_test", "description": "اختبار YASS Precision البحثي"},
+            {"command": "structural_fixed_test", "description": "إعادة باك تست Structural بالنقاط الثابتة"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
     except Exception as exc:
@@ -264,6 +292,10 @@ for route in core.app.routes:
                 chat_id = str((message.get("chat") or {}).get("id", ""))
                 command = str(message.get("text", "")).strip().split()
                 cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/structural_fixed_test":
+                    background_tasks.add_task(structural_fixed_points_job, chat_id)
+                    core.send(chat_id, "بدأ باك تست Structural بالنقاط الثابتة فقط؛ قواعد الدخول لم تتغير.")
+                    return {"ok": True}
                 if chat_id and cmd == "/precision_test":
                     background_tasks.add_task(precision_test_job, chat_id)
                     core.send(chat_id, "🧪 بدأ اختبار YASS Precision — بحث مستقل لا يغيّر إشارات ADAMAS الحية. سأرسل التقرير عند اكتماله.")
@@ -281,7 +313,7 @@ for route in core.app.routes:
                     core.send(chat_id, "بدأ اختبار ADAMAS فقط خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
                     return {"ok": True}
                 if chat_id and cmd == "/help":
-                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار تأكيدات الفريمات ودخول واحد\n/precision_test اختبار YASS Precision البحثي\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار تأكيدات الفريمات ودخول واحد\n/precision_test اختبار YASS Precision البحثي\n/structural_fixed_test باك تست Structural بالنقاط الثابتة\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
                     return {"ok": True}
             except Exception:
                 pass
