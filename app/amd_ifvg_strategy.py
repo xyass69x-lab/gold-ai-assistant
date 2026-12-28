@@ -191,13 +191,13 @@ def analyze(bars, config=None):
     return _find_setup(bars, len(bars) - 1, cfg)
 
 
-def _simulate(bars, entry_i, signal, cfg):
+def _simulate(bars, entry_i, signal, cfg, max_end=None):
     side, entry, risk = signal["side"], bars[entry_i]["open"], signal["risk"]
     stop = entry - risk if side == "BUY" else entry + risk
     tp1 = entry + cfg["tp1_r"] * risk if side == "BUY" else entry - cfg["tp1_r"] * risk
     tp2 = entry + cfg["tp2_r"] * risk if side == "BUY" else entry - cfg["tp2_r"] * risk
     half_tp1 = False
-    exit_i = min(len(bars) - 1, entry_i + cfg["trade_horizon"])
+    exit_i = min(len(bars) - 1, entry_i + cfg["trade_horizon"], max_end if max_end is not None else len(bars) - 1)
     r = None
     for j in range(entry_i, exit_i + 1):
         x = bars[j]
@@ -256,13 +256,13 @@ def run_backtest(bars, config=None):
             i += 1
             continue
         entry_i = i + 1
-        trade = _simulate(bars, entry_i, signal, cfg)
+        trade = _simulate(bars, entry_i, signal, cfg, max_end=(split - 1 if i < split else len(bars) - 1))
         trade["side"] = signal["side"]
         trade["entry_index"] = entry_i
         groups["full"].append(trade)
-        if i < split:
+        if i < split and entry_i < split:
             groups["train"].append(trade)
-        else:
+        elif i >= split:
             groups["out_of_sample"].append(trade)
         i = trade["exit_index"] + 1
     return {
