@@ -24,6 +24,8 @@ from app.trade_tracker import evaluate_trade_candle
 from app.pattern_results import scan_patterns, weekly_results
 from app.confluence_engine import analyze_confluence
 from app.gtc_structure import analyze_gtc_structure, format_gtc_signal
+from app.math_flow import fetch_backtest_bars
+from app.structural_fixed_points_test import run_structural_fixed_points_test
 
 
 load_dotenv()
@@ -344,6 +346,32 @@ async def telegram_webhook(request: Request):
                 reply = await asyncio.to_thread(run_backtest_report)
             except Exception as exc:
                 reply = f"⚠️ تعذر إكمال الاختبار التاريخي: {str(exc)[:250]}"
+        elif command == "/structural_fixed_test":
+            try:
+                bars = await asyncio.to_thread(fetch_backtest_bars)
+                result = await asyncio.to_thread(run_structural_fixed_points_test, bars)
+                def section(name, stats):
+                    pf = stats["profit_factor"]
+                    pf_text = "—" if pf is None else f"{pf:.2f}"
+                    return (
+                        f"{name}: {stats['trades']} صفقة | TP1 {stats['tp1_hit']} | "
+                        f"TP2 {stats['tp2_hit']} | TP3 {stats['tp3_hit']}\\n"
+                        f"الصافي: ${stats['net_usd']:.2f} ({stats['net_r']:.2f}R) | "
+                        f"PF {pf_text} | DD ${stats['max_drawdown_usd']:.2f}"
+                    )
+                reply = (
+                    "🧪 STRUCTURAL FIXED POINTS — RESEARCH ONLY\\n"
+                    f"البيانات: {result['bars']} شمعة M30\\n"
+                    "SL $12 ثابت | TP1 $10 / TP2 $15 / TP3 $25 — ثلث لكل هدف\\n"
+                    "الوقف لا يتحرك | الدخول افتتاح الشمعة التالية\\n"
+                    "تنبيه: السبريد والانزلاق والعمولة غير محسوبة.\\n"
+                    "━━━━━━━━━━━━━━━━━━\\n"
+                    + section("FULL", result["full"]) + "\\n"
+                    + section("TRAIN", result["train"]) + "\\n"
+                    + section("OOS", result["oos"])
+                )
+            except Exception as exc:
+                reply = f"⚠️ تعذر إكمال اختبار Structural Fixed Points: {str(exc)[:250]}"
         else:
             return {"ok": True, "ignored": True}
         sent, note = telegram_send_to_chat(chat_id, reply)
