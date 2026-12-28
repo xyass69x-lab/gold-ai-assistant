@@ -248,7 +248,7 @@ def _stats(trades: list[dict]) -> dict:
     }
 
 
-def run_backtest(m1: list[dict], year: int) -> dict:
+def run_backtest(m1: list[dict], year: int, start_ts: int | None = None, end_ts: int | None = None) -> dict:
     """Run the frozen NY strategy over synchronized M1 bid/ask data."""
     if len(m1) < 1000:
         raise ValueError(f"بيانات M1 غير كافية لعام {year}: {len(m1)} دقيقة")
@@ -263,14 +263,20 @@ def run_backtest(m1: list[dict], year: int) -> dict:
         if signal is None:
             i += 1
             continue
+        if start_ts is not None and signal["timestamp"] < start_ts:
+            i += 1
+            continue
+        if end_ts is not None and signal["timestamp"] >= end_ts:
+            break
         entry_ts = signal["timestamp"] + 300
         entry_index = minute_by_timestamp.get(entry_ts)
         if entry_index is None:
             i += 1
             continue
-        day, _ = _session_minute(entry_ts)
+        signal_day, _ = _session_minute(signal["timestamp"])
+        entry_day, entry_minute = _session_minute(entry_ts)
         # Require the entry to remain inside the same New York session.
-        if _session_minute(entry_ts)[0] != day or _session_minute(entry_ts)[1] >= SESSION_END_MINUTE:
+        if entry_day != signal_day or entry_minute >= SESSION_END_MINUTE:
             i += 1
             continue
         result = _simulate_trade(m1, entry_index, signal)
@@ -303,9 +309,90 @@ def run_year(year: int) -> dict:
     return run_backtest(m1, year)
 
 
+def fetch_live_m5_bars(api_key: str) -> list[dict]:
+    """Fetch recent M5 spot-gold bars for the live primary signal engine."""
+    if not api_key:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
+    response = requests.get(
+        "https://api.twelvedata.com/time_series",
+        params={"symbol": "XAU/USD", "interval": "5min", "outputsize": 500,
+                "timezone": "UTC", "apikey": api_key},
+        headers={"Accept": "application/json", "User-Agent": "YASS-MATH-FLOW/1.0"},
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or payload.get("status") == "error" or "values" not in payload:
+        raise RuntimeError("Twelve Data لم يرجع شموع M5 صالحة")
+    bars = []
+    for item in payload.get("values") or []:
+        try:
+            stamp = datetime.fromisoformat(str(item["datetime"]).replace("Z", "+00:00"))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            values = [float(item[k]) for k in ("open", "high", "low", "close")]
+            if not all(math.isfinite(x) and x > 0 for x in values):
+                continue
+            op, hi, lo, cl = values
+            if hi < max(op, hi if False else lo, cl) or lo > min(op, hi, cl):
+                continue
+            bars.append({"timestamp": int(stamp.timestamp()), "open": op,
+                         "high": hi, "low": lo, "close": cl})
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    bars.sort(key=lambda x: x["timestamp"])
+    return list({x["timestamp"]: x for x in bars}.values())
+
+
+def analyze_live(m5_bars: list[dict]) -> dict | None:
+    """Use the same frozen M5 setup as research; wait for next M5 open to quote entry."""
+    now = int(datetime.now(timezone.utc).timestamp())
+    closed = [x for x in m5_bars if x["timestamp"] + 300 <= now]
+    if len(closed) < ATR_PERIOD + COMPRESSION_BARS + 2:
+        return None
+    index = len(closed) - 1
+    signal = _signal(closed, index)
+    if signal is None:
+        return None
+    next_bar = next((x for x in m5_bars if x["timestamp"] == signal["timestamp"] + 300), None)
+    if next_bar is None:
+        return None
+    entry = next_bar["open"]
+    risk = signal["risk"]
+    side = signal["side"]
+    stop = entry - risk if side == "BUY" else entry + risk
+    tp1 = entry + risk if side == "BUY" else entry - risk
+    tp2 = entry + TARGET_R * risk if side == "BUY" else entry - TARGET_R * risk
+    candle = closed[index]
+    span = max(1e-9, candle["high"] - candle["low"])
+    body_ratio = abs(candle["close"] - candle["open"]) / span
+    close_location = (candle["close"] - candle["low"]) / span
+    strength = min(95, max(78, int(78 + min(17, body_ratio * 20))))
+    factors = {
+        "trend": "اختراق صاعد بعد انضغاط" if side == "BUY" else "اختراق هابط بعد انضغاط",
+        "rsi": "غير مستخدم في هذه الاستراتيجية",
+        "momentum": "صاعد" if side == "BUY" else "هابط",
+        "structure": "كسر نطاق الانضغاط",
+        "liquidity_sweep": "غير مستخدم",
+        "candle_pressure_proxy": round(100 * (2 * close_location - 1), 1),
+        "efficiency": round(body_ratio, 2),
+        "volatility_ratio": round(signal["compression_range"] / max(signal["atr"], 1e-9), 2),
+        "compression_range": round(signal["compression_range"], 3),
+        "atr14": round(signal["atr"], 3),
+        "score_note": "مؤشر قوة شكل شمعة الاختراق وليس احتمال ربح",
+    }
+    return {"side": side, "entry": entry, "stop": stop, "tp1": tp1, "tp2": tp2,
+            "score": strength, "factors": factors, "candle_at": signal["timestamp"]}
+
+
 def run_research() -> dict:
-    """2025 train/forward plus independent 2026 sample."""
-    y2025 = run_year(2025)
-    y2026 = run_year(2026)
-    # Re-fetching the 2025 sample only once; the 70/30 split is chronological.
-    return {"2025": y2025, "2026": y2026}
+    """2025 Jan-Apr train, 2025 May-Aug forward, and independent 2026 Jan-Aug."""
+    m1_2025 = fetch_m1_bid_ask(2025)
+    train_start = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp())
+    forward_start = int(datetime(2025, 5, 1, tzinfo=timezone.utc).timestamp())
+    forward_end = int(datetime(2025, 9, 1, tzinfo=timezone.utc).timestamp())
+    train = run_backtest(m1_2025, 2025, start_ts=train_start, end_ts=forward_start)
+    forward = run_backtest(m1_2025, 2025, start_ts=forward_start, end_ts=forward_end)
+    m1_2026 = fetch_m1_bid_ask(2026)
+    independent_2026 = run_backtest(m1_2026, 2026)
+    return {"2025_train": train, "2025_forward": forward, "2026_independent": independent_2026}
