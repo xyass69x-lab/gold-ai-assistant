@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, Request
 
 from app import math_flow as core
 from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
+from app.adamas_context_engine import run_adamas_context_backtest
 
 
 def format_adamas_signal(s):
@@ -90,6 +91,34 @@ def adamas_backtest_job(chat_id):
             pass
 
 
+def adamas_brain_backtest_job(chat_id):
+    try:
+        bars = core.fetch_backtest_bars()
+        result = run_adamas_context_backtest(bars, cost_r=0.05, max_hold=24)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        phases = result.get("phase_counts", {})
+        phase_text = " | ".join(f"{k}={v}" for k, v in phases.items()) or "لا توجد مراحل مسجلة"
+        lines = [
+            "🧠 ADAMAS BRAIN — EXPERIMENTAL OOS",
+            f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30",
+            "التسلسل: هيكل مؤكد ← سحب سيولة ← BOS/اندفاع ← عودة لمنطقة ← شمعة تأكيد",
+            "الدخول: افتتاح الشمعة التالية | SL: ATR 1.2 | TP1: 2R (50%) | TP2: 2.5R | التكلفة: 0.05R | أقصى احتفاظ: 24 شمعة",
+            f"صفقات OOS: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
+            f"BUY: {result['buy']} | SELL: {result['sell']}",
+            f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | Max DD: {result['max_drawdown_r']:.2f}R",
+            f"شموع OOS المفحوصة: {result['oos_candles_evaluated']}",
+            "توزيع مراحل المحرك: " + phase_text,
+            "هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.",
+        ]
+        core.send(chat_id, "\n".join(lines))
+    except Exception as exc:
+        try:
+            core.send(chat_id, "🧠 ADAMAS BRAIN — تعذر إكمال الاختبار: " + str(exc)[:250])
+        except Exception:
+            pass
+
+
 # Patch only the MATH FLOW app's active decision function. YASS PRIME AI is untouched.
 core.evaluate_once = evaluate_adamas_once
 core.format_signal = format_adamas_signal
@@ -107,6 +136,7 @@ async def setup_adamas_telegram():
             {"command": "results", "description": "ملخص الإشارات المسجلة"},
             {"command": "history", "description": "آخر الإشارات"},
             {"command": "backtest", "description": "اختبار ADAMAS فقط خارج العينة"},
+            {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
     except Exception as exc:
@@ -125,6 +155,10 @@ for route in core.app.routes:
                 chat_id = str((message.get("chat") or {}).get("id", ""))
                 command = str(message.get("text", "")).strip().split()
                 cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/brainbacktest":
+                    background_tasks.add_task(adamas_brain_backtest_job, chat_id)
+                    core.send(chat_id, "🧠 بدأ اختبار ADAMAS BRAIN — EXPERIMENTAL على عينة M30 مع تقسيم زمني 70/30. سأرسل التقرير عند اكتماله.")
+                    return {"ok": True}
                 if chat_id and cmd == "/backtest":
                     background_tasks.add_task(adamas_backtest_job, chat_id)
                     core.send(chat_id, "بدأ اختبار ADAMAS فقط خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
