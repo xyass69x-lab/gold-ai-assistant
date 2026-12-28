@@ -1417,7 +1417,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار NY Compression Breakout التاريخي\n"
             "/fib_backtest — 🧪 FIB TEST: Fibonacci + Supply/Demand + AVWAP\n"
-            "/amd_ifvg — 🧪 AMD–IFVG TEST: Accumulation/Manipulation/IFVG/Distribution\n"            "/fib_backtest — 🧪 FIB TEST: Fibonacci + Supply/Demand + AVWAP\n"
+            "/amd_ifvg — 🧪 AMD–IFVG TEST: Accumulation/Manipulation/IFVG/Distribution\n"            
             "/m15 — اختبار M15 فقط مع فلتر الحجم/الدلتا التقديرية\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/sources_test — فحص Dukascopy وA-Share المجانية\n"
