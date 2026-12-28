@@ -112,9 +112,9 @@ def analyze_adamas_context(bars, max_event_age=24):
         prior_low = min(x["low"] for x in prior)
         x = bars[i]
         if x["low"] < prior_low and x["close"] > prior_low:
-            sweep = {"direction": "BUY", "index": i, "level": prior_low}
+            sweep = {"direction": "BUY", "index": i, "level": prior_low, "extreme": x["low"]}
         if x["high"] > prior_high and x["close"] < prior_high:
-            sweep = {"direction": "SELL", "index": i, "level": prior_high}
+            sweep = {"direction": "SELL", "index": i, "level": prior_high, "extreme": x["high"]}
 
     diagnostics = {
         "bias": bias,
@@ -158,7 +158,16 @@ def analyze_adamas_context(bars, max_event_age=24):
                 "diagnostics": diagnostics}
 
     ob, fvg = _find_zone(bars, bos_index, direction, atr)
-    zones = [z for z in (ob, fvg) if z]
+    bos_bar = bars[bos_index]
+    if direction == "BUY":
+        impulse = bos_bar["high"] - sweep["extreme"]
+        fib_zone = (bos_bar["high"] - 0.79*impulse,
+                    bos_bar["high"] - 0.50*impulse) if impulse > 0 else None
+    else:
+        impulse = sweep["extreme"] - bos_bar["low"]
+        fib_zone = (bos_bar["low"] + 0.50*impulse,
+                    bos_bar["low"] + 0.79*impulse) if impulse > 0 else None
+    zones = [z for z in (ob, fvg, fib_zone) if z]
     if not zones:
         return {"side": None, "phase": "WAIT_VALID_ZONE",
                 "diagnostics": {**diagnostics, "bos_level": bos_level}}
@@ -193,6 +202,7 @@ def analyze_adamas_context(bars, max_event_age=24):
         "displacement_bos": True,
         "order_block_available": ob is not None,
         "fvg_available": fvg is not None,
+        "fib_zone_available": fib_zone is not None,
         "zone_mitigated": touched_zone,
         "trigger_candle": trigger,
     }
@@ -204,7 +214,7 @@ def analyze_adamas_context(bars, max_event_age=24):
     tp2 = entry + 2.5*risk if direction == "BUY" else entry - 2.5*risk
     diagnostics.update({
         "bos_level": bos_level, "bos_index": bos_index,
-        "order_block": ob, "fvg": fvg, "zone_mitigated": touched_zone,
+        "order_block": ob, "fvg": fvg, "fib_retracement_zone": fib_zone, "zone_mitigated": touched_zone,
         "evidence": evidence, "score": score,
         "score_note": "درجة اكتمال الأدلة وليست نسبة نجاح",
     })
