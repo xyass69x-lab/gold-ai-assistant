@@ -14,13 +14,32 @@ def _atr(bars, period=14):
 
 
 def _aggregate(bars, factor):
-    out=[]
-    for i in range(0,len(bars)-factor+1,factor):
-        chunk=bars[i:i+factor]
-        if len(chunk)!=factor: continue
-        out.append({"timestamp":chunk[-1]["timestamp"],"open":chunk[0]["open"],
-          "high":max(x["high"] for x in chunk),"low":min(x["low"] for x in chunk),
-          "close":chunk[-1]["close"]})
+    """Aggregate only complete, clock-aligned M30 groups (factor=2 H1, 8 H4).
+
+    Twelve Data timestamps are M30 candle-open UTC timestamps. Grouping by
+    array offset can shift H1/H4 boundaries when the sample starts mid-cycle.
+    """
+    if factor <= 0:
+        return []
+    buckets = {}
+    for bar in bars:
+        ts = int(bar["timestamp"])
+        bucket_start = (ts // (1800 * factor)) * (1800 * factor)
+        buckets.setdefault(bucket_start, []).append(bar)
+    out = []
+    for start in sorted(buckets):
+        chunk = sorted(buckets[start], key=lambda x: x["timestamp"])
+        expected = [start + 1800 * k for k in range(factor)]
+        actual = [int(x["timestamp"]) for x in chunk]
+        if actual != expected:
+            continue
+        out.append({
+            "timestamp": start,
+            "open": chunk[0]["open"],
+            "high": max(x["high"] for x in chunk),
+            "low": min(x["low"] for x in chunk),
+            "close": chunk[-1]["close"],
+        })
     return out
 
 
@@ -117,9 +136,10 @@ def analyze_adamas_context(bars,max_event_age=32):
     cur=bars[-1]; atr=_atr(bars)
     if not atr or atr<=0: return {"side":None,"phase":"INVALID_VOLATILITY"}
     bias,hs,ls=_bias(bars)
-    htf_bias,_,_=_bias(_aggregate(bars,8)) if len(bars)>=800 else ("NEUTRAL",[],[])
-    mtf_bias,_,_=_bias(_aggregate(bars,2)) if len(bars)>=100 else ("NEUTRAL",[],[])
-    # Major timeframe bias is context; conflict blocks countertrend entries.
+    h1_bars=_aggregate(bars,2)
+    h4_bars=_aggregate(bars,8)
+    htf_bias,_,_=_bias(h4_bars) if len(h4_bars)>=100 else ("NEUTRAL",[],[])
+    mtf_bias,_,_=_bias(h1_bars) if len(h1_bars)>=100 else ("NEUTRAL",[],[])
     structure=bias if bias!="NEUTRAL" else mtf_bias if mtf_bias!="NEUTRAL" else htf_bias
     levels=_liquidity_levels(bars,hs,ls)
     sweep=None
@@ -129,33 +149,51 @@ def analyze_adamas_context(bars,max_event_age=32):
         ph=max(x["high"] for x in prior); pl=min(x["low"] for x in prior); x=bars[i]
         if x["low"]<pl and x["close"]>pl: sweep={"direction":"BUY","index":i,"level":pl,"extreme":x["low"]}
         elif x["high"]>ph and x["close"]<ph: sweep={"direction":"SELL","index":i,"level":ph,"extreme":x["high"]}
-    diag={"htf_bias":htf_bias,"mtf_bias":mtf_bias,"ltf_bias":bias,"liquidity_levels":levels,
-          "equal_unequal_liquidity":"equal/unequal swing proxy","atr":atr}
+    diag={"htf_bias":htf_bias,"mtf_bias":mtf_bias,"ltf_bias":bias,
+          "htf_bars":len(h4_bars),"mtf_bars":len(h1_bars),
+          "liquidity_levels":levels,"equal_unequal_liquidity":"equal/unequal swing proxy","atr":atr}
     if not sweep: return {"side":None,"phase":"WAIT_LIQUIDITY","diagnostics":diag}
     d=sweep["direction"]; age=len(bars)-1-sweep["index"]
     diag["sweep"]=sweep
     if age>max_event_age: return {"side":None,"phase":"SWEEP_EXPIRED","diagnostics":diag}
-    # VIDM is explicit; a raw range sweep alone is not enough.
     vidm=_vidm(bars[:sweep["index"]+1],d)
     diag["vidm_index"]=vidm
     if vidm is None: return {"side":None,"phase":"WAIT_VIDM","diagnostics":diag}
-    # Internal inducement is recorded when a smaller internal swing is swept;
-    # it is optional and never substitutes for the valid inducement.
     internal=None
     for j in range(max(5,sweep["index"]-8),sweep["index"]):
         if d=="BUY" and bars[j]["low"]<min(x["low"] for x in bars[max(0,j-4):j]): internal=j
         if d=="SELL" and bars[j]["high"]>max(x["high"] for x in bars[max(0,j-4):j]): internal=j
     diag["idmt_proxy_index"]=internal
-    if structure not in (d,"NEUTRAL") or htf_bias not in (d,"NEUTRAL"):
+    conflicts=[]
+    if structure not in (d,"NEUTRAL"): conflicts.append("LTF_STRUCTURE")
+    if mtf_bias not in (d,"NEUTRAL"): conflicts.append("MTF_H1")
+    if htf_bias not in (d,"NEUTRAL"): conflicts.append("HTF_H4")
+    if conflicts:
+        diag["structure_conflict_reasons"]=conflicts
         return {"side":None,"phase":"CONFLICTING_STRUCTURE","diagnostics":diag}
     piv=hs if d=="BUY" else ls
     prior=[p for p in piv if p["confirmed_at"]<=sweep["index"]]
-    if not prior: return {"side":None,"phase":"WAIT_BOS","diagnostics":diag}
+    if not prior:
+        diag["bos_rejection_reason"]="NO_CONFIRMED_PRE_SWEEP_PIVOT"
+        return {"side":None,"phase":"WAIT_BOS","diagnostics":diag}
     bos_level=prior[-1]["price"]; bos_i=None
+    bos_checks={"level_break_seen":False,"strong_candle_seen":False,"atr_range_seen":False}
     for j in range(sweep["index"]+1,len(bars)):
-        b=bars[j]; broke=b["close"]>bos_level if d=="BUY" else b["close"]<bos_level
-        if broke and _strong(b,d) and b["high"]-b["low"]>=.8*atr: bos_i=j; break
-    if bos_i is None: return {"side":None,"phase":"WAIT_DISPLACEMENT_BOS","diagnostics":{**diag,"bos_level":bos_level}}
+        b=bars[j]
+        broke=b["close"]>bos_level if d=="BUY" else b["close"]<bos_level
+        if not broke: continue
+        bos_checks["level_break_seen"]=True
+        if not _strong(b,d): continue
+        bos_checks["strong_candle_seen"]=True
+        if b["high"]-b["low"]<.8*atr: continue
+        bos_checks["atr_range_seen"]=True
+        bos_i=j; break
+    if bos_i is None:
+        if not bos_checks["level_break_seen"]: reason="NO_CLOSE_BREAK"
+        elif not bos_checks["strong_candle_seen"]: reason="BREAK_WITHOUT_STRONG_BODY"
+        else: reason="BREAK_RANGE_BELOW_0_8_ATR"
+        diag.update({"bos_level":bos_level,"bos_rejection_reason":reason,"bos_checks":bos_checks})
+        return {"side":None,"phase":"WAIT_DISPLACEMENT_BOS","diagnostics":diag}
     if len(bars)-1-bos_i>max_event_age: return {"side":None,"phase":"BOS_EXPIRED","diagnostics":diag}
     zones=_zones(bars,bos_i,d,atr,sweep.get("extreme")); post=bars[bos_i+1:]
     if not post: return {"side":None,"phase":"WAIT_RETRACE","diagnostics":{**diag,"zones":zones}}
@@ -163,15 +201,12 @@ def analyze_adamas_context(bars,max_event_age=32):
     for z in zones:
         if any(x["low"]<=z["high"] and x["high"]>=z["low"] for x in post): touched.append(z["type"])
     if not touched: return {"side":None,"phase":"WAIT_RETRACE","diagnostics":{**diag,"zones":zones}}
-    # Avoid buying into HTF supply / selling into HTF demand: proxy from last HTF candle range.
-    htf= _aggregate(bars,8)
     htf_blocked=False
-    if htf:
-        ref=htf[-1]
+    if h4_bars:
+        ref=h4_bars[-1]
         htf_blocked=(d=="BUY" and cur["close"]<ref["open"] and ref["close"]<ref["open"]) or (d=="SELL" and cur["close"]>ref["open"] and ref["close"]>ref["open"])
     if htf_blocked: return {"side":None,"phase":"HTF_OPPOSING_ZONE","diagnostics":diag}
     if not _strong(cur,d): return {"side":None,"phase":"WAIT_TRIGGER","diagnostics":{**diag,"touched_zones":touched}}
-    # IFC / BCD are candle/news proxies only. OHLC cannot identify bank funding or news.
     span=max(cur["high"]-cur["low"],1e-12); body=abs(cur["close"]-cur["open"])
     ifc_proxy=body/span>=.72 and span>=1.25*atr
     bcd_proxy=span>=2.0*atr
@@ -180,7 +215,8 @@ def analyze_adamas_context(bars,max_event_age=32):
     evidence={"htf_mtf_ltf_alignment":htf_bias==d and mtf_bias==d and bias==d,
       "valid_inducement_vidm":True,"internal_inducement_idmt":internal is not None,
       "liquidity_sweep":True,"bos_displacement":True,"ob_or_imbalance":bool(set(touched)&{"OB","IMB"}),
-      "fibo_70_85": "FIBO_70_85" in touched,"flip_zone_proxy":"FZ_PROXY" in touched,"breaker_mitigation_proxy":bool(set(touched)&{"BB_PROXY","MB_PROXY"}),
+      "fibo_70_85":"FIBO_70_85" in touched,"flip_zone_proxy":"FZ_PROXY" in touched,
+      "breaker_mitigation_proxy":bool(set(touched)&{"BB_PROXY","MB_PROXY"}),
       "rejection_block_proxy":rjb_proxy,"ifc_candle_proxy":ifc_proxy,"news_candle_bcd_proxy":bcd_proxy}
     score=round(100*sum(evidence.values())/len(evidence))
     entry=cur["close"]; risk=1.2*atr
@@ -195,17 +231,23 @@ def analyze_adamas_context(bars,max_event_age=32):
 
 def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
     if len(bars)<500: raise ValueError("تحتاج العينة إلى 500 شمعة M30 على الأقل")
-    split=int(len(bars)*.70); trades=[]; phases={}; i=max(100,split)
+    split=int(len(bars)*.70); trades=[]; phases={}; conflicts={}; bos_rejections={}; i=max(100,split)
     while i<len(bars)-1:
         r=analyze_adamas_context(bars[:i+1]); ph=r.get("phase","UNKNOWN"); phases[ph]=phases.get(ph,0)+1
+        diag=r.get("diagnostics",{})
+        for reason in diag.get("structure_conflict_reasons",[]):
+            conflicts[reason]=conflicts.get(reason,0)+1
+        reason=diag.get("bos_rejection_reason")
+        if reason: bos_rejections[reason]=bos_rejections.get(reason,0)+1
         if r.get("side") not in ("BUY","SELL"): i+=1; continue
-        d=r["side"]; ei=i+1; entry=bars[ei]["open"]; risk=1.2*r["diagnostics"]["atr"]
+        d=r["side"]; ei=i+1; entry=bars[ei]["open"]; risk=1.2*diag["atr"]
         sl=entry-risk if d=="BUY" else entry+risk
         tp1=entry+2*risk if d=="BUY" else entry-2*risk
         tp2=entry+2.5*risk if d=="BUY" else entry-2.5*risk
         hit=False; end=min(len(bars)-1,ei+max_hold); net=None; outcome="TIME"
         for j in range(ei,end+1):
-            b=bars[j]; stop_hit=b["low"]<= (entry if hit else sl) if d=="BUY" else b["high"]>= (entry if hit else sl)
+            b=bars[j]
+            stop_hit=b["low"]<= (entry if hit else sl) if d=="BUY" else b["high"]>= (entry if hit else sl)
             one=b["high"]>=tp1 if d=="BUY" else b["low"]<=tp1
             two=b["high"]>=tp2 if d=="BUY" else b["low"]<=tp2
             if stop_hit: net=(1.0 if hit else -1.0)-cost_r; outcome="BE" if hit else "SL"; end=j; break
@@ -216,7 +258,8 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
             net=(1+.5*move if hit else move)-cost_r
         trades.append({"side":d,"entry_time":bars[ei]["timestamp"],"exit_time":bars[end]["timestamp"],
           "tp1_hit":hit,"outcome":outcome,"net_r":net,"phase":ph,"score":r["score"],
-          "evidence":r["diagnostics"].get("evidence",{})})
+          "entry":entry,"stop":sl,"tp1":tp1,"tp2":tp2,"exit_price":bars[end]["close"],
+          "evidence":diag.get("evidence",{})})
         i=end+1
     wins=sum(t["net_r"] for t in trades if t["net_r"]>0); losses=abs(sum(t["net_r"] for t in trades if t["net_r"]<0))
     eq=peak=dd=0
@@ -224,12 +267,12 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
         eq+=t["net_r"]; peak=max(peak,eq); dd=max(dd,peak-eq)
     counts={}
     for t in trades:
-        for k,v in t["evidence"].items():
-            counts[k]=counts.get(k,0)+int(bool(v))
+        for k,v in t["evidence"].items(): counts[k]=counts.get(k,0)+int(bool(v))
     return {"bars":len(bars),"split_index":split,"oos_candles_evaluated":sum(phases.values()),
-      "phase_counts":phases,"trades":trades,"oos_trades":len(trades),
+      "phase_counts":phases,"structure_conflict_reasons":conflicts,"bos_rejection_reasons":bos_rejections,
+      "trades":trades,"oos_trades":len(trades),
       "tp1_success":sum(t["tp1_hit"] for t in trades),"losses_before_tp1":sum(t["outcome"]=="SL" for t in trades),
       "buy":sum(t["side"]=="BUY" for t in trades),"sell":sum(t["side"]=="SELL" for t in trades),
       "net_r":sum(t["net_r"] for t in trades),"profit_factor":wins/losses if losses else (99.0 if wins else None),
       "max_drawdown_r":dd,"evidence_pass_counts":counts,
-      "method":"ADAMAS 0.1 proxies; HTF/MTF/LTF; VIDM/IDMT; liquidity; BOS; OB/IMB/FIBO/FZ/BB/MB/RJB; IFC/BCD candle proxies; 70/30 chronological OOS; next-open; SL-first; TP1 2R 50%; TP2 2.5R; cost 0.05R"}
+      "method":"ADAMAS 0.1 proxies; clock-aligned completed H1/H4 aggregation; 70/30 chronological OOS; next-open; SL-first; TP1 2R 50%; TP2 2.5R; cost 0.05R"}
