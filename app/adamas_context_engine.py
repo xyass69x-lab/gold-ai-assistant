@@ -35,6 +35,11 @@ def _pivots(bars,left=2,right=2):
     return hs,ls
 
 
+def _confirmed_pivots(bars,left=2,right=2):
+    """Backward-compatible alias used by the existing no-lookahead tests."""
+    return _pivots(bars,left,right)
+
+
 def _bias(bars):
     h,l=_pivots(bars)
     if len(h)<2 or len(l)<2: return "NEUTRAL",h,l
