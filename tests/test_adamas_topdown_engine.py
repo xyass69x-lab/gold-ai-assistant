@@ -4,32 +4,46 @@ from datetime import datetime, timezone
 from app.adamas_topdown_engine import _aggregate_calendar, analyze_adamas_topdown
 
 
-def make_week_bars(weeks=3):
+def make_week_bars(weeks=4):
+    # Gold-like Monday-Friday sessions: 46 M30 candles per trading day.
     start = int(datetime(2026, 1, 5, tzinfo=timezone.utc).timestamp())  # Monday
     bars = []
-    for i in range(weeks * 336):
-        price = 2500 + (i // 48) * 0.2 + (i % 48) * 0.001
-        bars.append({
-            "timestamp": start + i * 1800,
-            "open": price,
-            "high": price + 0.2,
-            "low": price - 0.2,
-            "close": price + 0.05,
-        })
+    for week in range(weeks):
+        for day in range(5):
+            for half_hour in range(46):
+                i = week * 230 + day * 46 + half_hour
+                ts = start + week * 7 * 86400 + day * 86400 + half_hour * 1800
+                price = 2500 + (i // 46) * 0.2 + (i % 46) * 0.001
+                bars.append({
+                    "timestamp": ts,
+                    "open": price,
+                    "high": price + 0.2,
+                    "low": price - 0.2,
+                    "close": price + 0.05,
+                })
     return bars
 
 
 class AdamasTopDownTests(unittest.TestCase):
-    def test_weekly_aggregation_uses_complete_utc_monday_weeks(self):
-        bars = make_week_bars(3)
+    def test_weekly_aggregation_accepts_normal_gold_weekend_closure(self):
+        bars = make_week_bars(4)
         weekly = _aggregate_calendar(bars, 7 * 86400)
-        self.assertEqual(len(weekly), 3)
+        # First history bucket and latest still-forming bucket are excluded.
+        self.assertEqual(len(weekly), 2)
         self.assertTrue(all(datetime.fromtimestamp(x["timestamp"], timezone.utc).weekday() == 0 for x in weekly))
 
-    def test_partial_week_is_not_used(self):
-        bars = make_week_bars(2)[:-1]
+    def test_weekly_aggregation_excludes_partial_latest_week(self):
+        bars = make_week_bars(4)[:-20]
         weekly = _aggregate_calendar(bars, 7 * 86400)
-        self.assertEqual(len(weekly), 1)
+        self.assertEqual(len(weekly), 2)
+
+    def test_weekly_aggregation_allows_one_missing_trading_day(self):
+        bars = make_week_bars(4)
+        # Remove one complete weekday from a completed middle week.
+        missing_start = int(datetime(2026, 1, 19, tzinfo=timezone.utc).timestamp())
+        bars = [b for b in bars if not missing_start <= b["timestamp"] < missing_start + 86400]
+        weekly = _aggregate_calendar(bars, 7 * 86400)
+        self.assertEqual(len(weekly), 2)
 
     def test_topdown_analyzer_reports_all_timeframes_without_lookahead_error(self):
         bars = make_week_bars(16)

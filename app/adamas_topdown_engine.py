@@ -21,15 +21,40 @@ def _aggregate_calendar(bars, seconds):
         if seconds == 604800:
             dt = datetime.fromtimestamp(ts, timezone.utc)
             day_start = int(datetime(dt.year, dt.month, dt.day, tzinfo=timezone.utc).timestamp())
-            week_start = day_start - dt.weekday() * 86400
-            start = week_start
+            start = day_start - dt.weekday() * 86400
         else:
             start = (ts // seconds) * seconds
         buckets.setdefault(start, []).append(bar)
 
     out = []
+    starts = sorted(buckets)
+    if seconds == 604800:
+        # XAUUSD does not trade 24/7: a valid Monday-Friday week normally
+        # contains about 230 M30 candles, not 336. The first bucket may be
+        # truncated by the requested history window; the last bucket may be
+        # the still-forming week. Exclude both. Accept completed weeks with
+        # at least four observed weekdays and 160 M30 bars (allowing a
+        # normal weekend closure and a weekday holiday/session interruption).
+        for start in starts[1:-1]:
+            chunk = sorted(buckets[start], key=lambda x: x["timestamp"])
+            weekdays = {
+                datetime.fromtimestamp(int(x["timestamp"]), timezone.utc).date()
+                for x in chunk
+                if datetime.fromtimestamp(int(x["timestamp"]), timezone.utc).weekday() < 5
+            }
+            if len(chunk) < 160 or len(weekdays) < 4:
+                continue
+            out.append({
+                "timestamp": start,
+                "open": chunk[0]["open"],
+                "high": max(x["high"] for x in chunk),
+                "low": min(x["low"] for x in chunk),
+                "close": chunk[-1]["close"],
+            })
+        return out
+
     expected_count = seconds // 1800
-    for start in sorted(buckets):
+    for start in starts:
         chunk = sorted(buckets[start], key=lambda x: x["timestamp"])
         expected = [start + 1800 * k for k in range(expected_count)]
         if [int(x["timestamp"]) for x in chunk] != expected:
