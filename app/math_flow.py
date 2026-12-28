@@ -944,7 +944,7 @@ def source_history_report():
         if day:
             lines.append(f"A-Share {day} | close {close} | Volume {vol} | OI {oi}")
     lines.extend(["", "سجل بحثي وصفي فقط؛ لا يصدر إشارات ولا يغير BUY/SELL."])
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 def run_free_sources_job(chat_id):
     """Check free external order-flow research feeds; no live strategy changes."""
