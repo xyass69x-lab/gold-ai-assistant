@@ -206,7 +206,7 @@ def _simulate(bars, entry_i, signal, cfg, max_end=None):
         two_hit = x["high"] >= tp2 if side == "BUY" else x["low"] <= tp2
         # Conservative OHLC ordering: if stop and target are both touched, stop is assumed first.
         if stop_hit:
-            r = 0.0 if half_tp1 else -1.0
+            r = (0.5 * cfg["tp1_r"]) if half_tp1 else -1.0
             exit_i = j
             break
         if two_hit:
