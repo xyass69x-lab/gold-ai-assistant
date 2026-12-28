@@ -1,0 +1,138 @@
+"""Production entrypoint: replace the cancelled NY Compression path with ADAMAS+Pivots.
+
+The original YASS PRIME AI service is separate and is not imported or modified here.
+"""
+import asyncio
+from datetime import datetime, timezone
+
+from fastapi import BackgroundTasks, Request
+
+from app import math_flow as core
+from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
+
+
+def format_adamas_signal(s):
+    side = "شراء 🟢" if s["side"] == "BUY" else "بيع 🔴"
+    f = s["factors"]
+    return (
+        "🧮 YASS MATH FLOW — ADAMAS + PIVOT\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"الأصل: XAU/USD | الإطار: M30\nالاتجاه: {side}\n"
+        f"الدخول المرجعي: {s['entry']:.3f}\nوقف الخسارة: {s['stop']:.3f}\n"
+        f"TP1: {s['tp1']:.3f} (إغلاق 50%)\nTP2: {s['tp2']:.3f}\n"
+        f"قوة توافق الشروط: {s['score']}/100 (ليست احتمال ربح)\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        f"هيكل السوق: {f['structure']} | BOS: {f['bos']}\n"
+        f"سحب السيولة: {f['liquidity_sweep']}\n"
+        f"Order Block: {f['order_block']} | FVG صاعد/هابط: {f['bull_fvg']}/{f['bear_fvg']}\n"
+        f"Fibonacci 0.70–0.85: BUY {f['fib_70_85_buy']} / SELL {f['fib_70_85_sell']}\n"
+        f"Pivot/Camarilla قرب السعر: {', '.join(f['pivot_levels_near_price']) or 'لا يوجد'}\n"
+        f"وقت الشمعة المغلقة UTC: {s['candle_at']}\n"
+        "المصدر: Twelve Data XAU/USD Spot — OHLC M30. "
+        "نماذج SMC تقديرات سعرية وليست دليلاً على أوامر بنكية فعلية.\n"
+        "تنبيه: إشارة تحليلية وليست ضماناً للربح؛ التنفيذ يدوي."
+    )
+
+
+def evaluate_adamas_once():
+    bars = core.fetch_bars()
+    result = analyze_adamas_pivot(bars, min_score=78)
+    last = bars[-1]
+    core.STATE.update({
+        "status": "running",
+        "message": "محرك ADAMAS SMC + Pivot/Camarilla يعمل على M30",
+        "last_check": core.now_iso(),
+        "last_candle": datetime.fromtimestamp(last["timestamp"], timezone.utc).isoformat(),
+        "price": last["close"],
+        "score": result["score"] if result else None,
+        "factors": result["factors"] if result else {},
+    })
+    if not result or not result.get("side"):
+        core.STATE["message"] = "لا توجد فرصة ADAMAS + Pivot مستوفية لجميع الشروط حالياً"
+        return None
+    signal = {
+        "side": result["side"], "entry": result["entry"], "stop": result["stop"],
+        "tp1": result["tp1"], "tp2": result["tp2"], "score": result["score"],
+        "factors": result["factors"], "candle_at": result["candle_at"],
+    }
+    if core.store_signal(signal):
+        core.broadcast(format_adamas_signal(signal))
+        core.STATE["message"] = "تم إصدار إشارة ADAMAS + Pivot وإرسالها للمشتركين"
+        return signal
+    core.STATE["message"] = "تمت معالجة شمعة M30؛ لا تكرار للإشارة"
+    return None
+
+
+def adamas_backtest_job(chat_id):
+    try:
+        bars = core.fetch_backtest_bars()
+        result = run_adamas_backtest(bars, min_score=78, cost_r=0.05)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        lines = [
+            "🧪 YASS MATH FLOW — ADAMAS + PIVOT OOS",
+            f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30",
+            "الدخول: افتتاح الشمعة التالية | SL: ATR 1.2 | TP1: 2R (50%) | TP2: 2.5R | التكلفة: 0.05R",
+            f"الصفقات خارج العينة: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
+            f"BUY: {result['buy']} | SELL: {result['sell']}",
+            f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | DD: {result['max_drawdown_r']:.2f}R",
+            "ملاحظة: محاكاة OHLC محافظة؛ عند لمس الوقف والهدف في الشمعة نفسها يُحتسب الوقف أولاً. النتائج لا تثبت ربحاً مستقبلياً.",
+        ]
+        core.send(chat_id, "\n".join(lines))
+    except Exception as exc:
+        try:
+            core.send(chat_id, "تعذر إكمال اختبار ADAMAS + Pivot: " + str(exc)[:250])
+        except Exception:
+            pass
+
+
+# Patch only the MATH FLOW app's active decision function. YASS PRIME AI is untouched.
+core.evaluate_once = evaluate_adamas_once
+core.format_signal = format_adamas_signal
+
+_original_setup_telegram = core.setup_telegram
+async def setup_adamas_telegram():
+    await _original_setup_telegram()
+    try:
+        core.tg("setMyCommands", {"commands": [
+            {"command": "start", "description": "تشغيل وربط البوت"},
+            {"command": "help", "description": "شرح البوت والأوامر"},
+            {"command": "status", "description": "حالة محرك ADAMAS"},
+            {"command": "signal", "description": "آخر فرصة ADAMAS + Pivot"},
+            {"command": "math", "description": "تفاصيل شروط ADAMAS والمحاور"},
+            {"command": "results", "description": "ملخص الإشارات المسجلة"},
+            {"command": "history", "description": "آخر الإشارات"},
+            {"command": "backtest", "description": "اختبار ADAMAS + Pivot خارج العينة"},
+            {"command": "testalert", "description": "اختبار وصول التنبيه"},
+        ]})
+    except Exception as exc:
+        core.STATE["telegram_commands_error"] = str(exc)[:160]
+
+core.setup_telegram = setup_adamas_telegram
+
+# Route the existing Telegram /backtest command to the new model, not the cancelled NY model.
+for route in core.app.routes:
+    if getattr(route, "path", None) == "/telegram/webhook" and hasattr(route, "dependant"):
+        _original_webhook = route.endpoint
+        async def adamas_webhook(request: Request, background_tasks: BackgroundTasks):
+            try:
+                update = await request.json()
+                message = update.get("message") or {}
+                chat_id = str((message.get("chat") or {}).get("id", ""))
+                command = str(message.get("text", "")).strip().split()
+                cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/backtest":
+                    background_tasks.add_task(adamas_backtest_job, chat_id)
+                    core.send(chat_id, "بدأ اختبار ADAMAS + Pivot خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
+                    return {"ok": True}
+                if chat_id and cmd == "/help":
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS + PIVOT\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS خارج العينة\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
+                    return {"ok": True}
+            except Exception:
+                pass
+            return await _original_webhook(request, background_tasks)
+        route.endpoint = adamas_webhook
+        route.dependant.call = adamas_webhook
+        break
+
+app = core.app
