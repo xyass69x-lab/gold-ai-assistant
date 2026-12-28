@@ -214,3 +214,86 @@ def analyze_adamas_context(bars, max_event_age=24):
         "candle_at": datetime.fromtimestamp(current["timestamp"], timezone.utc).isoformat(),
         "diagnostics": diagnostics,
     }
+
+
+
+def run_adamas_context_backtest(bars, cost_r=0.05, max_hold=24):
+    """Chronological 70/30 OOS test for the research engine.
+
+    Signals are evaluated on a closed bar and entered at the next bar open.
+    Intrabar ambiguity is resolved conservatively: SL is checked before targets.
+    """
+    if len(bars) < 500:
+        raise ValueError("تحتاج العينة إلى 500 شمعة M30 على الأقل")
+    split = int(len(bars) * 0.70)
+    phases = {}
+    trades = []
+    i = max(80, split)
+    while i < len(bars) - 1:
+        result = analyze_adamas_context(bars[:i+1])
+        phase = result.get("phase", "UNKNOWN")
+        phases[phase] = phases.get(phase, 0) + 1
+        if result.get("side") not in ("BUY", "SELL"):
+            i += 1
+            continue
+
+        side = result["side"]
+        entry_i = i + 1
+        entry = bars[entry_i]["open"]
+        atr = result["diagnostics"]["atr"]
+        risk = 1.2 * atr
+        stop = entry - risk if side == "BUY" else entry + risk
+        tp1 = entry + 2.0*risk if side == "BUY" else entry - 2.0*risk
+        tp2 = entry + 2.5*risk if side == "BUY" else entry - 2.5*risk
+        hit1 = False
+        exit_i = min(len(bars)-1, entry_i + max_hold)
+        net = None
+        outcome = "TIME"
+        for j in range(entry_i, exit_i + 1):
+            bar = bars[j]
+            sl = bar["low"] <= (entry if hit1 else stop) if side == "BUY" else bar["high"] >= (entry if hit1 else stop)
+            one = bar["high"] >= tp1 if side == "BUY" else bar["low"] <= tp1
+            two = bar["high"] >= tp2 if side == "BUY" else bar["low"] <= tp2
+            if sl:
+                net = (1.0 - cost_r) if hit1 else (-1.0 - cost_r)
+                outcome, exit_i = ("BE" if hit1 else "SL"), j
+                break
+            if two:
+                hit1, net, outcome, exit_i = True, 2.25 - cost_r, "TP2", j
+                break
+            if one:
+                hit1 = True
+        if net is None:
+            move_r = ((bars[exit_i]["close"] - entry) / risk if side == "BUY"
+                      else (entry - bars[exit_i]["close"]) / risk)
+            net = (1.0 + 0.5*move_r if hit1 else move_r) - cost_r
+        trades.append({
+            "side": side, "entry_time": bars[entry_i]["timestamp"],
+            "exit_time": bars[exit_i]["timestamp"], "entry": entry,
+            "stop": stop, "tp1": tp1, "tp2": tp2, "tp1_hit": hit1,
+            "outcome": outcome, "net_r": net,
+            "phase": phase, "evidence_score": result["score"],
+        })
+        i = exit_i + 1
+
+    gross_win = sum(t["net_r"] for t in trades if t["net_r"] > 0)
+    gross_loss = abs(sum(t["net_r"] for t in trades if t["net_r"] < 0))
+    equity = peak = drawdown = 0.0
+    for trade in trades:
+        equity += trade["net_r"]
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    return {
+        "bars": len(bars), "split_index": split,
+        "oos_candles_evaluated": sum(phases.values()),
+        "phase_counts": phases, "trades": trades,
+        "oos_trades": len(trades),
+        "tp1_success": sum(t["tp1_hit"] for t in trades),
+        "losses_before_tp1": sum(t["outcome"] == "SL" for t in trades),
+        "buy": sum(t["side"] == "BUY" for t in trades),
+        "sell": sum(t["side"] == "SELL" for t in trades),
+        "net_r": sum(t["net_r"] for t in trades),
+        "profit_factor": gross_win / gross_loss if gross_loss else (None if not gross_win else 99.0),
+        "max_drawdown_r": drawdown,
+        "method": "70/30 chronological OOS; closed-bar sequence; next-bar-open; SL-first; TP1 2R 50%; TP2 2.5R; cost 0.05R",
+    }
