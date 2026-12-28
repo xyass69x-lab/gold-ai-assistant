@@ -21,6 +21,15 @@ class AMDIFVGTests(unittest.TestCase):
         self.assertAlmostEqual(result["r"], -1.05)
         self.assertFalse(result["tp1_hit"])
 
+    def test_tp1_then_break_even_keeps_half_tp1_profit(self):
+        bars = [
+            {"open": 100, "high": 102, "low": 100, "close": 101.5, "timestamp": 1},
+            {"open": 101, "high": 101.2, "low": 100, "close": 100.5, "timestamp": 2},
+        ]
+        signal = {"side": "BUY", "risk": 1.0}
+        result = _simulate(bars, 0, signal, DEFAULTS)
+        self.assertAlmostEqual(result["r"], 0.70)
+
     def test_requires_sufficient_history(self):
         with self.assertRaises(ValueError):
             run_backtest([])
