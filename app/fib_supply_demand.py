@@ -235,6 +235,6 @@ def run_fib_supply_demand_backtest(bars, cost_r=DEFAULT_COST_R):
         "split_date": datetime.fromtimestamp(ordered[split]["timestamp"], timezone.utc).strftime("%Y-%m-%d"),
         "cost_r": cost_r,
         "full": _run_segment(ordered, signals, MIN_BARS, len(ordered), cost_r),
-        "train": _run_segment(ordered, signals, MIN_BARS, split - HORIZON, cost_r),
+        "train": _run_segment(ordered, signals, MIN_BARS, split, cost_r),
         "out_of_sample": _run_segment(oos_bars, oos_signals, oos_start, len(oos_bars), cost_r),
     }
