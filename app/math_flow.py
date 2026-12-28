@@ -929,6 +929,26 @@ def save_source_observation(result):
             (d.get("top_liquidity_levels") or [{}])[0].get("total_size")
         ))
         inserted = cur.rowcount == 1
+        if not inserted:
+            conn.execute("""UPDATE source_observations SET
+                observed_at=?, dukascopy_ticks=?, avg_spread=?, bid_quote_volume=?,
+                ask_quote_volume=?, quote_imbalance_pct=?, dukascopy_last_ms=?,
+                ashare_date=?, ashare_close=?, ashare_volume=?, ashare_open_interest=?,
+                dukascopy_status=?, ashare_status=?, tick_pressure_pct=?, delta_proxy=?,
+                liquidity_top_price=?, liquidity_top_size=? WHERE sample_key=?""", (
+                now_iso(), d.get("ticks") if d.get("status") == "ok" else None,
+                d.get("avg_spread") if d.get("status") == "ok" else None,
+                d.get("bid_quote_volume") if d.get("status") == "ok" else None,
+                d.get("ask_quote_volume") if d.get("status") == "ok" else None,
+                d.get("quote_liquidity_imbalance_pct") if d.get("status") == "ok" else None,
+                d.get("last_timestamp_ms") if d.get("status") == "ok" else None,
+                latest.get("date"), latest.get("close"), latest.get("volume"),
+                latest.get("open_interest"), d.get("status", "error"), a.get("status", "error"),
+                d.get("tick_pressure_pct") if d.get("status") == "ok" else None,
+                d.get("delta_proxy") if d.get("status") == "ok" else None,
+                (d.get("top_liquidity_levels") or [{}])[0].get("price"),
+                (d.get("top_liquidity_levels") or [{}])[0].get("total_size"), sample_day
+            ))
         count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
         conn.commit()
     return inserted, count
