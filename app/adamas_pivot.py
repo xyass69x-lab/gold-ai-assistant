@@ -100,6 +100,7 @@ def analyze_adamas_pivot(bars, min_score=78):
     # Recent opposite candle before a directional displacement is the OB proxy.
     bull_ob = bear_ob = None
     bull_fvg = bear_fvg = False
+    tolerance = max(atr*.18, b["close"]*.00015)
     lookback = min(12, len(bars)-3)
     for j in range(len(bars)-2, len(bars)-lookback-2, -1):
         x, nxt = bars[j], bars[j+1]
@@ -109,9 +110,11 @@ def analyze_adamas_pivot(bars, min_score=78):
             bear_ob = (x["low"], x["high"])
         if j >= 2:
             if bars[j]["low"] > bars[j-2]["high"]:
-                bull_fvg = True
+                zone = (bars[j-2]["high"], bars[j]["low"])
+                bull_fvg = zone[0]-tolerance <= b["close"] <= zone[1]+tolerance
             if bars[j]["high"] < bars[j-2]["low"]:
-                bear_fvg = True
+                zone = (bars[j]["high"], bars[j-2]["low"])
+                bear_fvg = zone[0]-tolerance <= b["close"] <= zone[1]+tolerance
         if bull_ob and bear_ob and bull_fvg and bear_fvg:
             break
 
@@ -123,7 +126,6 @@ def analyze_adamas_pivot(bars, min_score=78):
 
     day = datetime.fromtimestamp(b["timestamp"], timezone.utc).date()
     piv = _daily_pivots(bars[:-1], day)
-    tolerance = max(atr*.18, b["close"]*.00015)
     pivot_hits = [k for k,v in piv.items() if k != "source_day" and abs(b["close"]-v) <= tolerance]
     near_pivot = bool(pivot_hits)
     in_bull_ob = bool(bull_ob and bull_ob[0]-tolerance <= b["close"] <= bull_ob[1]+tolerance)
