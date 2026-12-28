@@ -207,10 +207,26 @@ def run_adamas_backtest(bars, min_score=78, cost_r=0.05):
         raise ValueError("تحتاج العينة إلى 500 شمعة M30 على الأقل")
     split = int(len(bars)*.70)
     trades = []
+    condition_counts = {"BUY": {}, "SELL": {}}
+    score_buckets = {f"{side}_{n}_of_7": 0 for side in ("BUY", "SELL") for n in (5, 6, 7)}
+    evaluated = 0
     i = max(230, split)
     while i < len(bars)-1:
         result = analyze_adamas_pivot(bars[:i+1], min_score=min_score)
-        if not result or not result.get("side"):
+        if not result:
+            i += 1
+            continue
+        evaluated += 1
+        factors = result.get("factors", {})
+        for direction in ("BUY", "SELL"):
+            checks = factors.get(direction.lower() + "_conditions", {})
+            if checks:
+                for name, passed in checks.items():
+                    condition_counts[direction][name] = condition_counts[direction].get(name, 0) + int(bool(passed))
+                passed_count = sum(bool(v) for v in checks.values())
+                if passed_count >= 5:
+                    score_buckets[f"{direction}_{passed_count}_of_7"] = score_buckets.get(f"{direction}_{passed_count}_of_7", 0) + 1
+        if not result.get("side"):
             i += 1
             continue
         side = result["side"]
@@ -248,6 +264,8 @@ def run_adamas_backtest(bars, min_score=78, cost_r=0.05):
     for t in trades:
         eq += t["net_r"]; peak=max(peak,eq); dd=max(dd,peak-eq)
     return {"bars":len(bars),"split_index":split,"oos_trades":len(trades),
+            "oos_candles_evaluated":evaluated,"condition_pass_counts":condition_counts,
+            "score_buckets":score_buckets,
             "tp1_success":wins,"losses_before_tp1":sum(t["outcome"]=="SL" for t in trades),
             "net_r":sum(t["net_r"] for t in trades),
             "profit_factor":gross_win/gross_loss if gross_loss else (None if not gross_win else 99.0),
