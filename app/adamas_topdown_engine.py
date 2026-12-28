@@ -75,7 +75,19 @@ def _timeframe_bias(bars, minimum=12):
     return _bias(bars)[0]
 
 
-def analyze_adamas_topdown(bars):
+def _last_completed_week_bias(weekly_bars):
+    """Use exactly one last completed W1 candle: close vs open."""
+    if not weekly_bars:
+        return "NEUTRAL"
+    candle = weekly_bars[-1]
+    if candle["close"] > candle["open"]:
+        return "BUY"
+    if candle["close"] < candle["open"]:
+        return "SELL"
+    return "NEUTRAL"
+
+
+def analyze_adamas_topdown(bars, m15_bars=None, m5_bars=None):
     """W1 -> D1 -> H4 -> H1 -> M30; only completed higher-timeframe bars."""
     if len(bars) < 500:
         return {"side": None, "phase": "INSUFFICIENT_HISTORY"}
@@ -85,18 +97,28 @@ def analyze_adamas_topdown(bars):
     h4 = _aggregate(bars, 8)
     h1 = _aggregate(bars, 2)
 
+    weekly_candle = weekly[-1] if weekly else None
     biases = {
-        "w1": _timeframe_bias(weekly, 10),
+        "w1": _last_completed_week_bias(weekly),
         "d1": _timeframe_bias(daily, 30),
         "h4": _timeframe_bias(h4, 40),
         "h1": _timeframe_bias(h1, 40),
         "m30": _timeframe_bias(bars, 100),
+        "m15": _timeframe_bias(m15_bars or [], 100),
+        "m5": _timeframe_bias(m5_bars or [], 100),
     }
     diag = {
         "timeframe_biases": biases,
         "completed_bars": {"w1": len(weekly), "d1": len(daily),
                            "h4": len(h4), "h1": len(h1), "m30": len(bars)},
-        "topdown_rule": "W1 directional; D1/H4/H1 must not oppose; M30 ADAMAS trigger must match W1",
+        "w1_reference": ({
+            "timestamp": weekly_candle["timestamp"],
+            "open": weekly_candle["open"],
+            "close": weekly_candle["close"],
+            "method": "single last completed weekly candle; close > open = BUY, close < open = SELL",
+        } if weekly_candle else None),
+        "topdown_rule": "Single last completed W1 candle; D1/H4/H1 cannot oppose; M30 setup and M15/M5 biases must match W1",
+        "lower_timeframe_bars": {"m15": len(m15_bars or []), "m5": len(m5_bars or [])},
     }
 
     weekly_side = biases["w1"]
@@ -107,6 +129,15 @@ def analyze_adamas_topdown(bars):
     if opposing:
         diag["opposing_timeframes"] = opposing
         return {"side": None, "phase": "TOPDOWN_CONFLICT", "diagnostics": diag}
+
+    lower_missing = [tf for tf in ("m15", "m5") if biases[tf] == "NEUTRAL"]
+    if lower_missing:
+        diag["waiting_lower_timeframes"] = lower_missing
+        return {"side": None, "phase": "WAIT_M15_M5_CONFIRMATION", "diagnostics": diag}
+    lower_opposing = [tf for tf in ("m15", "m5") if biases[tf] != weekly_side]
+    if lower_opposing:
+        diag["opposing_lower_timeframes"] = lower_opposing
+        return {"side": None, "phase": "LOWER_TIMEFRAME_CONFLICT", "diagnostics": diag}
 
     setup = analyze_adamas_context(bars)
     diag["base_phase"] = setup.get("phase")
@@ -128,14 +159,17 @@ def analyze_adamas_topdown(bars):
     }
 
 
-def run_adamas_topdown_backtest(bars, cost_r=0.05, max_hold=24):
+def run_adamas_topdown_backtest(bars, m15_bars=None, m5_bars=None, cost_r=0.05, max_hold=24):
     if len(bars) < 1000:
         raise ValueError("يحتاج اختبار Top-Down إلى 1,000 شمعة M30 على الأقل")
     split = int(len(bars) * 0.70)
     trades, phases, bias_counts, conflicts = [], {}, {}, {}
     i = max(500, split)
     while i < len(bars) - 1:
-        result = analyze_adamas_topdown(bars[:i + 1])
+        cutoff = int(bars[i]["timestamp"]) + 1800
+        m15_slice = [b for b in (m15_bars or []) if int(b["timestamp"]) + 900 <= cutoff]
+        m5_slice = [b for b in (m5_bars or []) if int(b["timestamp"]) + 300 <= cutoff]
+        result = analyze_adamas_topdown(bars[:i + 1], m15_slice[-500:], m5_slice[-500:])
         phase = result.get("phase", "UNKNOWN")
         phases[phase] = phases.get(phase, 0) + 1
         diag = result.get("diagnostics", {})

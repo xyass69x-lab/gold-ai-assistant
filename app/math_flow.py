@@ -182,6 +182,53 @@ def fetch_adamas_brain_bars(target_bars=20000):
     return bars[-target_bars:]
 
 
+
+def fetch_adamas_timeframe_bars(interval, candle_seconds, target_bars=10000):
+    """Fetch authentic closed M15/M5 XAUUSD bars for isolated research."""
+    global COOLDOWN_UNTIL
+    if interval not in ("15min", "5min") or candle_seconds not in (900, 300):
+        raise ValueError("Unsupported ADAMAS lower timeframe")
+    if time.time() < COOLDOWN_UNTIL:
+        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
+    if not TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
+    collected, end_date = {}, None
+    for page in range((int(target_bars) + 4999) // 5000):
+        params = {"symbol":"XAU/USD", "interval":interval, "outputsize":5000,
+                  "timezone":"UTC", "apikey":TWELVE_KEY}
+        if end_date:
+            params["end_date"] = end_date
+        try:
+            response = requests.get(API_URL, params=params, timeout=45)
+            if response.status_code == 429:
+                COOLDOWN_UNTIL = time.time() + 1800
+                raise RuntimeError("Twelve Data أعاد 429؛ أوقفنا الجلب 30 دقيقة")
+            response.raise_for_status()
+            payload = response.json()
+        except requests.RequestException as exc:
+            raise RuntimeError(f"تعذر جلب {interval}: {str(exc)[:160]}")
+        if payload.get("status") == "error" or "values" not in payload:
+            raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير التاريخ"))[:160])
+        page_ts, now = [], int(time.time())
+        for item in payload["values"]:
+            try:
+                o,h,lo,c = [float(item[k]) for k in ("open","high","low","close")]
+                ts = parse_time(item["datetime"])
+                if min(o,h,lo,c) > 0 and h >= max(o,lo,c) and lo <= min(o,h,c) and ts+candle_seconds <= now:
+                    collected[ts] = {"timestamp":ts,"open":o,"high":h,"low":lo,"close":c}
+                    page_ts.append(ts)
+            except (KeyError, TypeError, ValueError):
+                continue
+        if len(collected) >= target_bars or len(page_ts) < 2:
+            break
+        end_date = datetime.fromtimestamp(min(page_ts)-candle_seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if page + 1 < (int(target_bars) + 4999) // 5000:
+            time.sleep(8)
+    bars = [collected[k] for k in sorted(collected)]
+    if len(bars) < 1000:
+        raise RuntimeError(f"بيانات {interval} غير كافية: {len(bars)} شمعة مغلقة")
+    return bars[-target_bars:]
+
 def fetch_backtest_bars():
     """Fetch a longer, isolated historical sample for diagnostics; live engine keeps fetch_bars()."""
     global COOLDOWN_UNTIL

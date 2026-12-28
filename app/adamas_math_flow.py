@@ -121,7 +121,8 @@ def adamas_brain_backtest_job(chat_id):
                 f"{frame}[B={values.get('BUY',0)},S={values.get('SELL',0)},N={values.get('NEUTRAL',0)}]"
                 for frame, values in result.get("timeframe_bias_counts", {}).items()
             ),
-            f"فجوات بيانات M30 داخل العينة: {result.get('m30_gap_count',0)}",
+            f"حجم البيانات: M30={result['bars']} | M15={result.get('m15_bars',0)} | M5={result.get('m5_bars',0)}",
+            f"فجوات M30={result.get('m30_gap_count',0)}",
         ]
         for n, trade in enumerate(result.get("trades", []), 1):
             entry_time = datetime.fromtimestamp(trade["entry_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -142,10 +143,19 @@ def adamas_brain_backtest_job(chat_id):
 
 
 def adamas_topdown_backtest_job(chat_id):
-    """Independent W1-to-M30 research run; never changes live signal generation."""
+    """Independent W1-to-M5 research run; never changes live signal generation."""
     try:
         bars = core.fetch_adamas_brain_bars(target_bars=5000)
-        result = run_adamas_topdown_backtest(bars, cost_r=0.05, max_hold=24)
+        m15 = core.fetch_adamas_timeframe_bars("15min", 900, target_bars=10000)
+        m5 = core.fetch_adamas_timeframe_bars("5min", 300, target_bars=10000)
+        common_start = max(m15[0]["timestamp"], m5[0]["timestamp"])
+        common_end = min(m15[-1]["timestamp"] + 900, m5[-1]["timestamp"] + 300)
+        bars = [b for b in bars if common_start <= b["timestamp"] and b["timestamp"] + 1800 <= common_end]
+        m15 = [b for b in m15 if common_start <= b["timestamp"] and b["timestamp"] + 900 <= common_end]
+        m5 = [b for b in m5 if common_start <= b["timestamp"] and b["timestamp"] + 300 <= common_end]
+        if len(bars) < 1000:
+            raise RuntimeError(f"فترة التداخل بين M30/M15/M5 قصيرة: {len(bars)} شمعة M30 فقط")
+        result = run_adamas_topdown_backtest(bars, m15, m5, cost_r=0.05, max_hold=24)
         pf = result["profit_factor"]
         pf_text = f"{pf:.2f}" if pf is not None else "—"
         phases = result.get("phase_counts", {})
@@ -158,7 +168,7 @@ def adamas_topdown_backtest_job(chat_id):
         lines = [
             "🧭 ADAMAS TOP-DOWN BRAIN — EXPERIMENTAL OOS",
             f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30 | شموع OOS: {result['oos_candles_evaluated']}",
-            "التسلسل: W1 اتجاه السوق → D1 تأكيد/حياد → H4 → H1 → M30 زناد ADAMAS",
+            "التسلسل: W1 (شمعة مكتملة واحدة) → D1 → H4 → H1 → M30 ADAMAS → M15 → M5؛ بيانات M15/M5 أصلية",
             "القاعدة: W1 لازم يكون واضحاً؛ D1/H4/H1 لا تعاكسه؛ وإشارة M30 لازم توافق اتجاه W1. الحياد في الفريمات الوسيطة مسموح.",
             "الدخول: افتتاح الشمعة التالية | SL ATR 1.2 | TP1 2R (50%) | TP2 2.5R | تكلفة 0.05R | أقصى احتفاظ 24 شمعة",
             f"صفقات OOS: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
