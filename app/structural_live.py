@@ -151,6 +151,19 @@ def _monitor_open_trade(bars_to_check):
                              (core.now_iso(), trade_id))
                 conn.commit()
             return True
+        bars_held = max(0, (candle["timestamp"] - entry_ts) // 1800)
+        if bars_held >= MAX_HOLD_BARS:
+            with closing(core.db()) as conn:
+                conn.execute("UPDATE structural_trades SET status='TIME_EXIT', closed_at=?, last_checked_ts=? WHERE id=?",
+                             (core.now_iso(), candle["timestamp"], trade_id))
+                conn.commit()
+            remaining = 3 - sum(hits)
+            core.broadcast(
+                f"⏳ STRUCTURAL — انتهاء مدة الصفقة ({MAX_HOLD_BARS} شمعة M30)\\n"
+                f"الاتجاه: {side} | إغلاق الجزء المتبقي: {remaining}/3 عند إغلاق الشمعة {_format_price(candle['close'])}.\\n"
+                "تم إغلاق متابعة الصفقة؛ لا تحريك للوقف."
+            )
+            return True
     return True
 
 
