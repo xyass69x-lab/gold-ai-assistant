@@ -15,6 +15,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week
+from app.fib_supply_demand import run_fib_supply_demand_backtest
 
 load_dotenv()
 
@@ -922,6 +923,51 @@ def run_phase2_job(chat_id):
             pass
 
 
+
+def run_fib_supply_demand_job(chat_id):
+    """Run the new Fibonacci/Supply-Demand/AVWAP strategy as isolated research."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_fib_supply_demand_backtest(bars, cost_r=0.05)
+        def fmt(section):
+            pf = section["profit_factor"]
+            pf_text = f"{pf:.2f}" if pf is not None and pf != float("inf") else ("∞" if pf == float("inf") else "—")
+            return (
+                f"{section['trades']} صفقة | TP1 {section['tp1_success']} | "
+                f"خسارة قبل TP1 {section['loss_before_tp1']} | "
+                f"صافي {section['net_r']:+.2f}R | متوسط {section['avg_r']:+.3f}R | "
+                f"PF {pf_text} | DD {section['max_drawdown_r']:.2f}R | "
+                f"BUY {section['buy']} / SELL {section['sell']}"
+            )
+        lines = [
+            "🧪 YASS MATH FLOW — FIBONACCI SUPPLY & DEMAND",
+            f"XAU/USD M30 | {result['start']} إلى {result['end']} | {result['bars']} شمعة مغلقة",
+            f"تقسيم زمني 70% تدريب / 30% اختبار مستقل | بداية OOS: {result['split_date']}",
+            "القواعد الثابتة: Pivot مؤكد 3+3 | اندفاع ≥ 2.5 ATR | ارتداد Fib 0.50–0.786",
+            "تداخل منطقة Order Block (آخر شمعة معاكسة) مع نطاق Fib + إغلاق تأكيدي + AVWAP من نقطة بداية الحركة.",
+            "الدخول افتتاح الشمعة التالية | SL خلف أصل الحركة/0.786 مع هامش 0.15 ATR.",
+            "TP1 1.5R (إغلاق 50%) ثم حماية التعادل | TP2 2.5R | أفق الصفقة 48 شمعة | تكلفة 0.05R.",
+            "",
+            "النتائج:",
+            "كامل العينة: " + fmt(result["full"]),
+            "التدريب 70%: " + fmt(result["train"]),
+            "خارج العينة 30%: " + fmt(result["out_of_sample"]),
+            "",
+            "ملاحظات منهجية:",
+            "• لا تُعرف القمة/القاع إلا بعد إغلاق 3 شموع تأكيد؛ لا يُسمح باستخدام Pivot قبل وقت تأكيده.",
+            "• AVWAP يستخدم حجم المصدر إن توفر، وإلا متوسط السعر النموذجي بوزن متساوٍ كبديل تقريبي.",
+            "• محاكاة OHLC محافظة: الوقف أولاً عند تعارض الوقف والهدف داخل الشمعة.",
+            "• هذا اختبار بحثي مستقل؛ لا يغيّر إشارات أو شروط محرك MATH FLOW الحي ولا يرسل توصيات تداول.",
+            "• النتائج لا تشمل سبريد/انزلاق تاريخي فعلي ولا الأخبار؛ تكلفة 0.05R افتراض بحثي ثابت."
+        ]
+        send(chat_id, "\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "تعذر إكمال اختبار Fibonacci Supply & Demand: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     expected = hashlib.sha256(BOT_TOKEN.encode()).hexdigest() if BOT_TOKEN else ""
@@ -950,6 +996,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
             "/asian_week — اختبار أسبوع 14–18 ديسمبر 2026\n"
+            "/fib_backtest — اختبار Fibonacci + Supply/Demand + AVWAP\n"
             "/testalert — اختبار التنبيه\n"
             "الإشارات تحليلية للذهب XAU/USD فقط، والتنفيذ يدوي. درجة القوة تقيس الأدلة ولا تمثل احتمال الربح.")
     elif cmd == "/status":
@@ -1027,6 +1074,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
+    elif cmd == "/fib_backtest":
+        background_tasks.add_task(run_fib_supply_demand_job, chat_id)
+        reply = "بدأ الاختبار المستقل لاستراتيجية Fibonacci + Supply/Demand + AVWAP على XAU/USD M30 🧪\nسأرسل نتائج التدريب وخارج العينة عند اكتماله. محرك MATH FLOW الحي لم يتغير."
     elif cmd == "/testalert":
         try:
             tg("sendMessage",{"chat_id":chat_id,"text":f"🧪 اختبار اتصال {APP_NAME}\nهذه رسالة اختبار وليست توصية تداول."})
