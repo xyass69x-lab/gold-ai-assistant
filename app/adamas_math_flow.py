@@ -110,9 +110,20 @@ def adamas_brain_backtest_job(chat_id):
             f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | Max DD: {result['max_drawdown_r']:.2f}R",
             f"شموع OOS المفحوصة: {result['oos_candles_evaluated']}",
             "توزيع مراحل المحرك: " + phase_text,
+            "أسباب تعارض الهيكل: " + (" | ".join(f"{k}={v}" for k, v in result.get("structure_conflict_reasons", {}).items()) or "لا يوجد"),
+            "أسباب رفض BOS/الاندفاع: " + (" | ".join(f"{k}={v}" for k, v in result.get("bos_rejection_reasons", {}).items()) or "لا يوجد"),
             "عدد تحقق الأدلة في صفقات OOS: " + " | ".join(f"{k}={v}" for k, v in result.get("evidence_pass_counts", {}).items()),
-            "هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.",
         ]
+        for n, trade in enumerate(result.get("trades", []), 1):
+            entry_time = datetime.fromtimestamp(trade["entry_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            exit_time = datetime.fromtimestamp(trade["exit_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            lines.append(
+                f"صفقة {n}: {trade['side']} | دخول {trade['entry']:.3f} | SL {trade['stop']:.3f} | "
+                f"TP1 {trade['tp1']:.3f} | TP2 {trade['tp2']:.3f} | خروج {trade['exit_price']:.3f} | "
+                f"النتيجة {trade['outcome']} | {trade['net_r']:+.2f}R | TP1={'نعم' if trade['tp1_hit'] else 'لا'} | "
+                f"{entry_time} → {exit_time}"
+            )
+        lines.append("هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.")
         core.send(chat_id, "\n".join(lines))
     except Exception as exc:
         try:
