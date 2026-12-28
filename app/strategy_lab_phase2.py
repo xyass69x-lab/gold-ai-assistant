@@ -160,7 +160,11 @@ def run_structural_oos_audit(bars, cost_r=COST_R):
         rows.append({"r": net, "side": sig["side"], "exit": outcome, "tp1_hit": tp1_hit})
         i = exit_i + 1
     stats = _stats(rows)
+    buy_rows = [row for row in rows if row["side"] == "BUY"]
+    sell_rows = [row for row in rows if row["side"] == "SELL"]
     stats.update({
+        "buy_stats": _stats(buy_rows),
+        "sell_stats": _stats(sell_rows),
         "bars": len(bars), "split_index": split, "oos_start": sample[start_index]["timestamp"],
         "oos_end": sample[-1]["timestamp"], "details": details,
         "filter": "strict", "stop": "atr_1.2", "tp1_r": 2.0, "tp2_r": 2.5,
