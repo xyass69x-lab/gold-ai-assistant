@@ -111,7 +111,7 @@ def analyze_adamas_context(bars,max_event_age=32):
     cur=bars[-1]; atr=_atr(bars)
     if not atr or atr<=0: return {"side":None,"phase":"INVALID_VOLATILITY"}
     bias,hs,ls=_bias(bars)
-    htf_bias,_,_=_bias(_aggregate(bars,4)) if len(bars)>=160 else ("NEUTRAL",[],[])
+    htf_bias,_,_=_bias(_aggregate(bars,8)) if len(bars)>=800 else ("NEUTRAL",[],[])
     mtf_bias,_,_=_bias(_aggregate(bars,2)) if len(bars)>=100 else ("NEUTRAL",[],[])
     # Major timeframe bias is context; conflict blocks countertrend entries.
     structure=bias if bias!="NEUTRAL" else mtf_bias if mtf_bias!="NEUTRAL" else htf_bias
@@ -158,7 +158,7 @@ def analyze_adamas_context(bars,max_event_age=32):
         if any(x["low"]<=z["high"] and x["high"]>=z["low"] for x in post): touched.append(z["type"])
     if not touched: return {"side":None,"phase":"WAIT_RETRACE","diagnostics":{**diag,"zones":zones}}
     # Avoid buying into HTF supply / selling into HTF demand: proxy from last HTF candle range.
-    htf= _aggregate(bars,4)
+    htf= _aggregate(bars,8)
     htf_blocked=False
     if htf:
         ref=htf[-1]
