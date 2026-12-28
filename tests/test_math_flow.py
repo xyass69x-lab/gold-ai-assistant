@@ -29,6 +29,7 @@ class AMDIFVGTests(unittest.TestCase):
         self.assertIn("out_of_sample", result)
         self.assertEqual(result["strategy"], "AMD + IFVG only")
         self.assertEqual(result["full"]["trades"], 0)
+        self.assertEqual(result["cost_r"], 0.05)
 
     def test_backtest_reports_buy_and_sell_separately(self):
         result = run_backtest(self.flat_bars())
