@@ -142,12 +142,23 @@ def _find_setup(bars, i, cfg):
             continue
         entry = dist["close"]
         stop = entry - risk if side == "BUY" else entry + risk
+
+        # Heuristic confluence score (not a statistically calibrated win probability).
+        range_ratio = (range_high - range_low) / max(1e-9, cfg["max_range_atr"] * sweep_atr)
+        sweep_depth = ((range_low - sw["low"]) if side == "BUY" else (sw["high"] - range_high)) / sweep_atr
+        fvg_size_atr = (zone_high - zone_low) / sweep_atr
+        compression_component = max(0.0, min(1.0, 1.0 - range_ratio))
+        sweep_component = max(0.0, min(1.0, sweep_depth / 0.75))
+        fvg_component = max(0.0, min(1.0, fvg_size_atr / 0.50))
+        distribution_component = max(0.0, min(1.0, (body / max(1e-9, dist_atr)) / 1.50))
+        confidence = round(65 + 8 * compression_component + 7 * sweep_component + 5 * fvg_component + 10 * distribution_component)
+        confidence = max(65, min(95, confidence))
         tp1 = entry + cfg["tp1_r"] * risk if side == "BUY" else entry - cfg["tp1_r"] * risk
         tp2 = entry + cfg["tp2_r"] * risk if side == "BUY" else entry - cfg["tp2_r"] * risk
         return {
             "side": side, "entry": entry, "price": entry, "stop": stop,
             "tp1": tp1, "tp2": tp2, "risk": risk, "atr": dist_atr,
-            "score": 100, "candle_at": b[i]["timestamp"],
+            "score": confidence, "confidence": confidence, "candle_at": b[i]["timestamp"],
             "factors": {
                 "strategy": "AMD + IFVG",
                 "sequence": "Accumulation → Manipulation → IFVG → Retest → Distribution",
@@ -158,6 +169,13 @@ def _find_setup(bars, i, cfg):
                 "ifvg_inversion_bar": inversion_i,
                 "ifvg_retest_bar": retest_i,
                 "distribution_body_atr": round(body / max(1e-9, dist_atr), 2),
+                "confidence_components": {
+                    "accumulation_compression": round(compression_component, 2),
+                    "manipulation_sweep": round(sweep_component, 2),
+                    "ifvg_quality": round(fvg_component, 2),
+                    "distribution_strength": round(distribution_component, 2),
+                },
+                "confidence_type": "heuristic_confluence_not_calibrated_probability",
                 "closed_candle_only": True,
                 "volume_or_orderflow_claim": "غير مستخدم؛ تأكيد سعري من OHLC فقط",
             }
