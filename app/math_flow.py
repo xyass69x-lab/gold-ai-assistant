@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
-from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week
+from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
 
 load_dotenv()
 
@@ -886,6 +886,47 @@ def run_asian_week_job(chat_id):
         pass
 
 
+
+def run_structural_audit_job(chat_id):
+    """Send the trade-by-trade OOS ledger for the frozen Structural configuration."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_structural_oos_audit(bars, cost_r=0.05)
+        pf = result["profit_factor"]
+        pf_text = f"{pf:.2f}" if pf is not None else "—"
+        lines = [
+            "🧪 YASS MATH FLOW — تشريح صفقات Structural خارج العينة",
+            f"العينة: {result['bars']} شمعة M30 | OOS: آخر 30% زمنياً | {len(result['details'])} صفقة",
+            "الإعداد المثبت للاختبار: Strict | SL ATR 1.2 | TP1 2.0R | TP2 2.5R | تكلفة 0.05R",
+            f"الملخص: {result['net_r']:+.2f}R | PF {pf_text} | DD {result['max_drawdown_r']:.2f}R | BUY {result['buy']} / SELL {result['sell']}",
+            "",
+            "تفاصيل كل صفقة (الأوقات UTC):"
+        ]
+        for n, trade in enumerate(result["details"], 1):
+            status = "وصل TP1" if trade["tp1_hit"] else trade["exit"]
+            lines.append(
+                f"{n}) {trade['side']} | {trade['entry_time']} → {trade['exit_time']} | "
+                f"دخول {trade['entry']:.2f} | SL {trade['stop']:.2f} | "
+                f"TP1 {trade['tp1']:.2f} | TP2 {trade['tp2']:.2f} | "
+                f"{status} | {trade['net_r']:+.2f}R | {trade['bars_held']} شمعة"
+            )
+        lines.extend([
+            "",
+            "ملاحظة: هذا تدقيق OHLC للإعداد المحدد، وليس توصية تداول. قد تختلف الصفقات عن التقرير السابق إذا تحركت نافذة آخر 5000 شمعة منذ تشغيله."
+        ])
+        message = "\n".join(lines)
+        if len(message) <= 3800:
+            send(chat_id, message)
+        else:
+            send(chat_id, message[:3800])
+            send(chat_id, message[3800:])
+    except Exception as e:
+        try:
+            send(chat_id, "تعذر إكمال تشريح Structural: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 def run_phase2_job(chat_id):
     """Run isolated research variants; never changes the live signal engine."""
     try:
@@ -948,6 +989,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
+            "/structural_detail — تفاصيل صفقات Structural خارج العينة\\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
             "/asian_week — اختبار أسبوع 14–18 ديسمبر 2026\n"
             "/testalert — اختبار التنبيه\n"
@@ -1024,6 +1066,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/asian_week":
         background_tasks.add_task(run_asian_week_job, chat_id)
         reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
+    elif cmd == "/structural_detail":
+        background_tasks.add_task(run_structural_audit_job, chat_id)
+        reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
