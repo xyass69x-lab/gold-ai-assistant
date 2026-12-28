@@ -1211,7 +1211,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/start — تشغيل وربط البوت\n/status — حالة المحرك والبيانات\n"
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
-            "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
+            "/backtest — اختبار NY Compression Breakout التاريخي\n"
             "/m15 — اختبار M15 فقط مع فلتر الحجم/الدلتا التقديرية\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/sources_test — فحص Dukascopy وA-Share المجانية\n"
