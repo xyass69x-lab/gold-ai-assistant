@@ -12,6 +12,7 @@ from app.adamas_pivot import analyze_adamas_pivot, run_adamas_backtest
 from app.adamas_context_engine import run_adamas_context_backtest
 from app.adamas_topdown_engine import run_adamas_topdown_backtest
 from app.precision_engine import run_report as run_precision_report
+from app.structural_fixed_points_test import run_structural_fixed_points_test
 
 
 def format_adamas_signal(s):
@@ -144,6 +145,50 @@ def adamas_brain_backtest_job(chat_id):
 
 
 
+
+def structural_fixed_points_test_job(chat_id):
+    """Independent fixed-dollar-points test; does not touch live signal rules."""
+    try:
+        bars = core.fetch_backtest_bars()
+        result = run_structural_fixed_points_test(bars)
+        def fmt(stats):
+            pf = stats["profit_factor"]
+            pf_text = f"{pf:.2f}" if pf is not None else "—"
+            return (
+                f"صفقات={stats['trades']} | موجبة={stats['positive_trades']} | سالبة={stats['negative_trades']}\\n"
+                f"TP1={stats['tp1_hit']} | TP2={stats['tp2_hit']} | TP3={stats['tp3_hit']}\\n"
+                f"Net={stats['net_usd']:+.2f}$ ({stats['net_r']:+.2f}R) | PF={pf_text} | "
+                f"DD={stats['max_drawdown_usd']:.2f}$ | BUY={stats['buy']} | SELL={stats['sell']}"
+            )
+        lines = [
+            "🧪 STRUCTURAL BREAKOUT RETEST — FIXED POINTS (RESEARCH ONLY)",
+            f"XAU/USD M30 | العينة: {result['bars']} شمعة | Train: {result['train_bars']} | OOS: {result['oos_bars']}",
+            "SL ثابت $12 | TP1 $10 | TP2 $15 | TP3 $25 | كل هدف ثلث الصفقة | لا تحريك للوقف",
+            "الدخول افتتاح الشمعة التالية | أقصى احتفاظ 24 شمعة | فحص محافظ: الوقف أولاً إذا لمس الوقف والهدف في الشمعة نفسها",
+            "FULL: " + fmt(result["full"]),
+            "TRAIN: " + fmt(result["train"]),
+            "OUT-OF-SAMPLE: " + fmt(result["oos"]),
+            "تنبيه: لا تشمل العينة السبريد أو الانزلاق أو العمولة؛ لذلك ليست نتيجة تكلفة تنفيذ Exness فعلية.",
+            "تفاصيل صفقات OOS:"
+        ]
+        for n, trade in enumerate(result["oos_trades"], 1):
+            hit = "/".join("✓" if x else "—" for x in trade["hit"])
+            lines.append(
+                f"{n}. {trade['side']} | {trade['entry_time']} → {trade['exit_time']} | "
+                f"Entry {trade['entry']:.3f} | SL {trade['stop']:.3f} | "
+                f"TP1/2/3 {trade['targets'][0]:.3f}/{trade['targets'][1]:.3f}/{trade['targets'][2]:.3f} | "
+                f"{hit} | {trade['exit']} | {trade['pnl_usd']:+.2f}$"
+            )
+        message = "\\n".join(lines)
+        for start in range(0, len(message), 3900):
+            core.send(chat_id, message[start:start + 3900])
+    except Exception as exc:
+        try:
+            core.send(chat_id, "🧪 STRUCTURAL FIXED POINTS — تعذر إكمال الاختبار: " + str(exc)[:250])
+        except Exception:
+            pass
+
+
 def precision_test_job(chat_id):
     """Run the independent Precision research report inside the existing bot."""
     try:
@@ -245,6 +290,7 @@ async def setup_adamas_telegram():
             {"command": "backtest", "description": "اختبار ADAMAS فقط خارج العينة"},
             {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
             {"command": "topdownbacktest", "description": "اختبار تأكيدات الفريمات ودخول واحد"},
+            {"command": "structural_fixed_test", "description": "اختبار Structural بالنقاط الثابتة"},
             {"command": "precision_test", "description": "اختبار YASS Precision البحثي"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
@@ -264,6 +310,10 @@ for route in core.app.routes:
                 chat_id = str((message.get("chat") or {}).get("id", ""))
                 command = str(message.get("text", "")).strip().split()
                 cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/structural_fixed_test":
+                    background_tasks.add_task(structural_fixed_points_test_job, chat_id)
+                    core.send(chat_id, "🧪 بدأ اختبار Structural Breakout Retest بإعدادات النقاط الثابتة. اختبار بحثي مستقل لا يغيّر إشارات البوت الحية.")
+                    return {"ok": True}
                 if chat_id and cmd == "/precision_test":
                     background_tasks.add_task(precision_test_job, chat_id)
                     core.send(chat_id, "🧪 بدأ اختبار YASS Precision — بحث مستقل لا يغيّر إشارات ADAMAS الحية. سأرسل التقرير عند اكتماله.")
