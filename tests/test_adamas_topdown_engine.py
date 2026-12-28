@@ -66,7 +66,7 @@ class AdamasTopDownTests(unittest.TestCase):
         if "timeframe_biases" in result.get("diagnostics", {}):
             self.assertEqual(
                 set(result["diagnostics"]["timeframe_biases"]),
-                {"w1", "d1", "h4", "h1", "m30"}
+                {"w1", "d1", "h4", "h1", "m30", "m15", "m5"}
             )
 
 
