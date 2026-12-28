@@ -24,8 +24,26 @@ from app.trade_tracker import evaluate_trade_candle
 from app.pattern_results import scan_patterns, weekly_results
 from app.confluence_engine import analyze_confluence
 from app.gtc_structure import analyze_gtc_structure, format_gtc_signal
-from app.math_flow import fetch_backtest_bars
 from app.structural_fixed_points_test import run_structural_fixed_points_test
+
+def fetch_structural_test_bars():
+    key = os.getenv('TWELVE_DATA_API_KEY', '').strip()
+    if not key:
+        raise RuntimeError('TWELVE_DATA_API_KEY غير مضبوط في خدمة الاختبار')
+    response = requests.get(
+        'https://api.twelvedata.com/time_series',
+        params={'symbol': 'XAU/USD', 'interval': '30min', 'outputsize': 5000, 'apikey': key, 'format': 'JSON'},
+        timeout=45,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get('status') == 'error' or not payload.get('values'):
+        raise RuntimeError(str(payload.get('message') or payload)[:220])
+    bars = []
+    for item in reversed(payload['values']):
+        stamp = datetime.fromisoformat(item['datetime'].replace('Z', '+00:00')).replace(tzinfo=timezone.utc).timestamp()
+        bars.append({'timestamp': stamp, 'open': float(item['open']), 'high': float(item['high']), 'low': float(item['low']), 'close': float(item['close']), 'volume': float(item.get('volume') or 0)})
+    return bars
 
 
 load_dotenv()
@@ -348,7 +366,7 @@ async def telegram_webhook(request: Request):
                 reply = f"⚠️ تعذر إكمال الاختبار التاريخي: {str(exc)[:250]}"
         elif command == "/structural_fixed_test":
             try:
-                bars = await asyncio.to_thread(fetch_backtest_bars)
+                bars = await asyncio.to_thread(fetch_structural_test_bars)
                 result = await asyncio.to_thread(run_structural_fixed_points_test, bars)
                 def section(name, stats):
                     pf = stats["profit_factor"]
