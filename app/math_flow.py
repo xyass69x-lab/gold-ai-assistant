@@ -989,7 +989,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
-            "/structural_detail — تفاصيل صفقات Structural خارج العينة\\n"
+            "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
             "/asian_week — اختبار أسبوع 14–18 ديسمبر 2026\n"
             "/testalert — اختبار التنبيه\n"
@@ -1068,7 +1068,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
     elif cmd == "/structural_detail":
         background_tasks.add_task(run_structural_audit_job, chat_id)
-        reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
+        reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
     elif cmd == "/lab2":
         background_tasks.add_task(run_phase2_job, chat_id)
         reply = "بدأت تجارب المرحلة الثانية المستقلة 🧪\nسأرسل أفضل الإعدادات ونتائج خارج العينة عند اكتمالها. المحرك الحي لم يتغير."
