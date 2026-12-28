@@ -358,6 +358,9 @@ def analyze_live(m5_bars: list[dict]) -> dict | None:
     if len(closed) < ATR_PERIOD + COMPRESSION_BARS + 2:
         return None
     index = len(closed) - 1
+    # Never issue an actionable alert from a stale M5 candle (e.g. weekend/holiday).
+    if now - (closed[index]["timestamp"] + 300) > 10 * 60:
+        return None
     signal = _signal(closed, index)
     if signal is None:
         return None
