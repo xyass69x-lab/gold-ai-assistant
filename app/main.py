@@ -197,9 +197,9 @@ ENGINE_STATE = {
     "indicators": {},
 }
 ENGINE_TASK = None
-ENGINE_POLL_SECONDS = max(30, min(60, int(os.getenv("ENGINE_POLL_SECONDS", "60")))
+ENGINE_POLL_SECONDS = max(30, min(60, int(os.getenv("ENGINE_POLL_SECONDS", "60"))))
 # Keep the Telegram bot available while trading strategy execution is paused.
-SIGNALS_ENABLED = os.getenv("SIGNALS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on"))
+SIGNALS_ENABLED = os.getenv("SIGNALS_ENABLED", "false").strip().lower() in ("1", "true", "yes", "on")
 
 
 def validate_signal(s: Signal) -> float:
