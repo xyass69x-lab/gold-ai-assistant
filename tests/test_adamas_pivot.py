@@ -26,7 +26,12 @@ class AdamasPivotTests(unittest.TestCase):
         self.assertIn("S1", pivots)
         self.assertIn("CR4", pivots)
         self.assertIn("CS4", pivots)
-        self.assertAlmostEqual(pivots["PP"], (pivots["R1"] + pivots["S1"]) / 2)
+        current_day = datetime.fromtimestamp(self.bars[-1]["timestamp"], timezone.utc).date()
+        previous = [x for x in self.bars if datetime.fromtimestamp(x["timestamp"], timezone.utc).date() < current_day]
+        prior_day = datetime.fromtimestamp(previous[-1]["timestamp"], timezone.utc).date()
+        rows = [x for x in previous if datetime.fromtimestamp(x["timestamp"], timezone.utc).date() == prior_day]
+        h, l, close = max(x["high"] for x in rows), min(x["low"] for x in rows), rows[-1]["close"]
+        self.assertAlmostEqual(pivots["PP"], (h + l + close) / 3)
 
     def test_analyzer_is_safe_on_valid_ohlc(self):
         result = analyze_adamas_pivot(self.bars)
