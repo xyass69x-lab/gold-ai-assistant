@@ -17,6 +17,7 @@ from app.orderflow_sources import run_free_source_check
 from app.strategy_lab import run_three_strategy_backtest
 from app.math_flow_m5_m15 import run as run_m15_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
+from app.ny_compression import fetch_live_m5_bars, analyze_live as analyze_ny_live, run_research as run_ny_research
 
 load_dotenv()
 
@@ -454,7 +455,7 @@ def format_signal(s):
     f = s["factors"]
     return (f"🧮 {APP_NAME}\n"
         f"━━━━━━━━━━━━━━\n"
-        f"الأصل: XAU/USD\nالاتجاه: {side}\nالإطار: M30\n"
+        f"الأصل: XAU/USD\nالاتجاه: {side}\nالإطار: M5\n"
         f"الدخول المرجعي: {s['entry']:.3f}\nوقف الخسارة: {s['stop']:.3f}\n"
         f"TP1: {s['tp1']:.3f}\nTP2: {s['tp2']:.3f}\n"
         f"قوة الأدلة الرياضية: {s['score']}/100 (ليست نسبة ربح)\n"
@@ -680,27 +681,28 @@ def analyze(bars, min_score=None, enhanced_confirmation=False):
 
 
 def evaluate_once():
-    bars = fetch_bars()
-    result = analyze(bars)
-    last = bars[-1]
-    STATE.update({"status":"running","message":"محرك MATH FLOW يعمل","last_check":now_iso(),
-        "last_candle":datetime.fromtimestamp(last["timestamp"],timezone.utc).isoformat(),
+    # Primary live decision path: New York Compression Breakout on M5.
+    bars = fetch_live_m5_bars(TWELVE_KEY)
+    result = analyze_ny_live(bars)
+    last = bars[-1] if bars else {"timestamp": 0, "close": None}
+    STATE.update({"status":"running","message":"محرك NY Compression Breakout يعمل على M5",
+        "last_check":now_iso(),
+        "last_candle":datetime.fromtimestamp(last["timestamp"],timezone.utc).isoformat()
+            if last["timestamp"] else None,
         "price":last["close"],"score":result["score"] if result else None,
         "factors":result["factors"] if result else {}})
     if not result or not result.get("side"):
-        STATE["message"] = "لا توجد فرصة تستوفي شروط MATH FLOW حالياً"
+        STATE["message"] = "لا توجد فرصة NY Compression Breakout مستوفية للشروط حالياً"
         return None
-    side = result["side"]
-    entry = result["price"]
-    signal = {"side":side,"entry":entry,
+    signal = {"side":result["side"],"entry":result["entry"],
         "stop":result["stop"], "tp1":result["tp1"], "tp2":result["tp2"],
         "score":result["score"],"factors":result["factors"],
         "candle_at":datetime.fromtimestamp(result["candle_at"], timezone.utc).isoformat()}
     if store_signal(signal):
         broadcast(format_signal(signal))
-        STATE["message"] = "تم إصدار إشارة جديدة وإرسالها للمشتركين"
+        STATE["message"] = "تم إصدار إشارة NY Compression Breakout وإرسالها للمشتركين"
         return signal
-    STATE["message"] = "تمت معالجة هذه الشمعة سابقاً؛ لا تكرار للإشارة"
+    STATE["message"] = "تمت معالجة شمعة NY السابقة؛ لا تكرار للإشارة"
     return None
 
 
@@ -727,7 +729,7 @@ async def setup_telegram():
         {"command":"math","description":"تفاصيل عوامل التحليل"},
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
-        {"command":"backtest","description":"اختبار تاريخي للمعادلات"},
+        {"command":"backtest","description":"اختبار NY Compression Breakout التاريخي"},
         {"command":"lab2","description":"تجارب المرحلة الثانية للفلاتر والوقف والأهداف"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
@@ -772,44 +774,39 @@ def api_status():
 
 
 def run_backtest_job(chat_id):
+    """Run the primary New York Compression Breakout research test."""
     try:
-        history_bars = fetch_backtest_bars()
-        results = run_three_strategy_backtest(history_bars, cost_r=0.05)
-        def pf_fmt(x):
-            return f"{x:.2f}" if x is not None else "—"
-        def wr_fmt(x):
-            return f"{x:.1f}%" if x is not None else "—"
+        results = run_ny_research()
+        def fmt(value, digits=2):
+            return f"{value:.{digits}f}" if isinstance(value, (int, float)) else "—"
+        def section(label, item):
+            return [
+                label,
+                f"الصفقات {item['trades']} | BUY {item['buy']} / SELL {item['sell']} | نجاح TP {fmt(item['win_rate'],1)}%",
+                f"الصافي {item['net_r']:+.2f}R | PF {fmt(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R",
+                f"TP {item['wins']} | SL {item['losses']} | إغلاق الجلسة {item['session_closes']} | نهاية العينة {item['data_end'] + item['window_end']}",
+                ""
+            ]
         lines = [
-            "🧪 YASS MATH FLOW — مختبر 3 استراتيجيات مستقلة / XAUUSD M30",
-            f"العينة: {len(history_bars)} شمعة مغلقة | الدخول من افتتاح الشمعة التالية",
-            "كل استراتيجية لها قواعدها ومحركها ونتائجها المنفصلة:",
+            "🧪 YASS MATH FLOW — NY COMPRESSION BREAKOUT",
+            "الاستراتيجية الأساسية | XAU/USD | M5 signal + M1 Bid/Ask execution",
+            "قواعد ثابتة: جلسة نيويورك 08:00–17:00 بالتوقيت المحلي مع DST.",
+            "ضغط: نطاق آخر 6 شموع M5 لا يتجاوز 1.25×ATR14؛ اختراق بإغلاق خارج النطاق وجسم ≥0.25×ATR.",
+            "الدخول أول M1 بعد إغلاق إشارة M5؛ SL=1R وTP=2R؛ صفقة واحدة مفتوحة؛ إغلاق عند 17:00.",
+            "إذا لمس الوقف والهدف في شمعة M1 نفسها، يُحتسب الوقف أولاً.",
             ""
         ]
-        for key in ("vwap_ema", "structural", "asian"):
-            item = results[key]
-            full, train, oos = item["full"], item["train"], item["out_of_sample"]
-            lines.extend([
-                f"{full['mark']} {full['name']}",
-                f"كامل العينة: {full['trades']} صفقة | BUY {full['buy']} / SELL {full['sell']} | نجاح {wr_fmt(full['win_rate'])}",
-                f"الصافي {full['net_r']:+.2f}R | PF {pf_fmt(full['profit_factor'])} | DD {full['max_drawdown_r']:.2f}R",
-                f"نجاح TP1 {full['tp1_success']} | خسارة قبل TP1 {full['loss_before_tp1']} | مستبعدة دون TP1 {full['excluded_no_tp1']}",
-                f"تفاصيل الخروج: TP2 {full['tp2']} | SL {full['stop']} | تعادل بعد TP1 {full['breakeven']} | خروج زمني {full['time']}",
-                f"تدريب 70%: {train['trades']} صفقة | نجاح TP1 {train['tp1_success']} | خسارة قبل TP1 {train['loss_before_tp1']} | {train['net_r']:+.2f}R | PF {pf_fmt(train['profit_factor'])}",
-                f"خارج العينة 30%: {oos['trades']} صفقة | نجاح TP1 {oos['tp1_success']} | خسارة قبل TP1 {oos['loss_before_tp1']} | {oos['net_r']:+.2f}R | PF {pf_fmt(oos['profit_factor'])} | DD {oos['max_drawdown_r']:.2f}R",
-                ""
-            ])
+        lines += section("📘 2025 — تدريب يناير إلى أبريل", results["2025_train"])
+        lines += section("📗 2025 — اختبار مستقل مايو إلى أغسطس", results["2025_forward"])
+        lines += section("📙 2026 — عينة مستقلة يناير إلى أغسطس", results["2026_independent"])
         lines.extend([
-            "قواعد النماذج:",
-            "🔵 VWAP + EMA: استعادة/عبور VWAP اليومي مع توافق EMA20/EMA50 وإغلاق اتجاهي.",
-            "🟠 Structural Breakout: كسر نطاق 20 شمعة ثم إعادة اختبار مستوى الكسر والإغلاق في اتجاهه.",
-            "🟣 Asian Range: اختراق نطاق آسيا 00:00–06:59 UTC خلال 07:00–12:59 UTC.",
-            "",
-            "التكلفة المفترضة 0.05R لكل صفقة. TP1 عند 1.5R ثم حماية التعادل؛ TP2 عند 2.5R.",
-            "ملاحظة: VWAP يستخدم حجم المصدر إن توفر، وإلا يستخدم متوسط السعر النموذجي للجلسة كبديل تقريبي. النتائج محاكاة OHLC وليست ضماناً، ولا تشمل السبريد التاريخي أو الانزلاق أو الأخبار."
+            "التنفيذ: شراء على Ask وخروج على Bid؛ بيع على Bid وخروج على Ask. السبريد مضمن من بيانات Bid/Ask.",
+            "لا تُضاف عمولة أو انزلاق اصطناعي. البيانات من Dukascopy M1، ومجمعة إلى M5.",
+            "تنبيه منهجي: هذه إعادة تثبيت بقواعد معلنة؛ لا تعتبر أرقام الاختبار السابق (+4.3R) نتيجة مؤكدة لهذه النسخة قبل تشغيل هذا الاختبار."
         ])
         reply = "\n".join(lines)
     except Exception as e:
-        reply = "تعذر إكمال اختبار الاستراتيجيات الثلاث: " + str(e)[:180]
+        reply = "تعذر إكمال اختبار NY Compression Breakout: " + str(e)[:220]
     try:
         send(chat_id, reply)
     except Exception:
