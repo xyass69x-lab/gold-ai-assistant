@@ -18,6 +18,7 @@ from app.strategy_lab import run_three_strategy_backtest
 from app.math_flow_m5_m15 import run as run_m15_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
 from app.ny_compression import fetch_live_m5_bars, analyze_live as analyze_ny_live, run_research as run_ny_research
+from app.fib_supply_demand import run_fib_supply_demand_backtest
 
 load_dotenv()
 
@@ -837,6 +838,7 @@ async def setup_telegram():
         {"command":"results","description":"ملخص الإشارات المسجلة"},
         {"command":"history","description":"آخر الإشارات"},
         {"command":"backtest","description":"اختبار NY Compression Breakout التاريخي"},
+        {"command":"fib_backtest","description":"🧪 FIB TEST — Fibonacci + Supply/Demand"},
         {"command":"lab2","description":"تجارب المرحلة الثانية للفلاتر والوقف والأهداف"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
@@ -1294,6 +1296,52 @@ def run_phase2_job(chat_id):
             pass
 
 
+
+def run_fib_supply_demand_job(chat_id):
+    """Run isolated FIB TEST on the existing YASS MATH FLOW Telegram bot."""
+    try:
+        history_bars = fetch_backtest_bars()
+        result = run_fib_supply_demand_backtest(history_bars, cost_r=0.05)
+        def fmt(section):
+            pf = section["profit_factor"]
+            pf_text = f"{pf:.2f}" if pf is not None and pf != float("inf") else ("∞" if pf == float("inf") else "—")
+            return (
+                f"{section['trades']} صفقة | TP1 {section['tp1_success']} | "
+                f"خسارة قبل TP1 {section['loss_before_tp1']} | "
+                f"صافي {section['net_r']:+.2f}R | متوسط {section['avg_r']:+.3f}R | "
+                f"PF {pf_text} | DD {section['max_drawdown_r']:.2f}R | "
+                f"BUY {section['buy']} / SELL {section['sell']}"
+            )
+        lines = [
+            "🧪 FIB TEST — YASS MATH FLOW",
+            "Fibonacci + Supply/Demand + Anchored VWAP | XAU/USD M30",
+            f"العينة: {result['bars']} شمعة مغلقة | {result['start']} إلى {result['end']}",
+            f"تقسيم زمني 70% تدريب / 30% اختبار مستقل | بداية OOS: {result['split_date']}",
+            "القواعد: Pivot مؤكد 3+3 | اندفاع ≥ 2.5 ATR | تصحيح Fib 0.50–0.786.",
+            "تداخل نطاق Fib مع Order Block (آخر شمعة معاكسة) + إغلاق تأكيدي + AVWAP محسوب من بداية الحركة.",
+            "الدخول افتتاح الشمعة التالية | SL خلف أصل الحركة/0.786 بهامش 0.15 ATR.",
+            "TP1 1.5R (50%) ثم نقل الوقف للتعادل | TP2 2.5R | أفق 48 شمعة | تكلفة مفترضة 0.05R.",
+            "",
+            "النتائج:",
+            "كامل العينة: " + fmt(result["full"]),
+            "التدريب 70%: " + fmt(result["train"]),
+            "خارج العينة 30%: " + fmt(result["out_of_sample"]),
+            "",
+            "منهجية الاختبار:",
+            "• Pivot لا يُستخدم إلا بعد إغلاق 3 شموع تأكيد؛ الدخول بعد إغلاق شمعة التأكيد.",
+            "• عند غياب الحجم يستخدم AVWAP متوسط السعر النموذجي بوزن متساوٍ كبديل تقريبي.",
+            "• إذا لمس الوقف والهدف في الشمعة نفسها، تُحسب أولوية الوقف.",
+            "• اختبار بحثي مستقل؛ لا يغيّر إشارات أو شروط محرك MATH FLOW الحي.",
+            "• لا يشمل سبريد/انزلاق تاريخي فعلي أو فلتر أخبار/تدفقات مؤسسية."
+        ]
+        send(chat_id, "\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "🧪 FIB TEST — تعذر إكمال الاختبار: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     expected = hashlib.sha256(BOT_TOKEN.encode()).hexdigest() if BOT_TOKEN else ""
@@ -1318,7 +1366,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/start — تشغيل وربط البوت\n/status — حالة المحرك والبيانات\n"
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
-            "/backtest — اختبار NY Compression Breakout التاريخي\n"
+            "/backtest — اختبار NY Compression Breakout التاريخي\n"            "/fib_backtest — 🧪 FIB TEST: Fibonacci + Supply/Demand + AVWAP\n"
             "/m15 — اختبار M15 فقط مع فلتر الحجم/الدلتا التقديرية\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/sources_test — فحص Dukascopy وA-Share المجانية\n"
@@ -1387,6 +1435,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/backtest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
+    elif cmd == "/fib_backtest":
+        background_tasks.add_task(run_fib_supply_demand_job, chat_id)
+        reply = "🧪 FIB TEST — بدأ اختبار Fibonacci + Supply/Demand + AVWAP على XAU/USD M30. سأرسل تقرير التدريب والاختبار المستقل هنا. محرك الإشارات الحالي لم يتغير."
     elif cmd == "/asian_day":
         parts = text.split()
         if len(parts) == 1:
