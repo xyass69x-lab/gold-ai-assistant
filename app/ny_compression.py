@@ -184,7 +184,7 @@ def _signal(m5: list[dict], index: int) -> dict | None:
     }
 
 
-def _simulate_trade(m1: list[dict], entry_index: int, signal: dict) -> dict:
+def _simulate_trade(m1: list[dict], entry_index: int, signal: dict, end_ts: int | None = None) -> dict:
     side = signal["side"]
     entry_bar = m1[entry_index]
     entry = entry_bar["ask_open"] if side == "BUY" else entry_bar["bid_open"]
@@ -195,6 +195,12 @@ def _simulate_trade(m1: list[dict], entry_index: int, signal: dict) -> dict:
 
     for j in range(entry_index, len(m1)):
         bar = m1[j]
+        if end_ts is not None and bar["timestamp"] >= end_ts:
+            previous = m1[j - 1] if j > entry_index else bar
+            exit_price = previous["bid_close"] if side == "BUY" else previous["ask_close"]
+            move_r = (exit_price - entry) / risk if side == "BUY" else (entry - exit_price) / risk
+            return {"r": move_r, "exit": "WINDOW_END", "entry": entry,
+                    "stop": stop, "target": target, "exit_index": max(entry_index, j - 1)}
         current_day, minute = _session_minute(bar["timestamp"])
         if current_day != day or minute >= SESSION_END_MINUTE:
             previous = m1[j - 1] if j > entry_index else bar
@@ -239,6 +245,7 @@ def _stats(trades: list[dict]) -> dict:
         "losses": losses,
         "session_closes": sum(x["exit"] == "SESSION_CLOSE" for x in trades),
         "data_end": sum(x["exit"] == "DATA_END" for x in trades),
+        "window_end": sum(x["exit"] == "WINDOW_END" for x in trades),
         "win_rate": 100.0 * winners / len(trades) if trades else None,
         "net_r": sum(values),
         "profit_factor": gross_profit / gross_loss if gross_loss else (99.0 if gross_profit else None),
@@ -279,7 +286,7 @@ def run_backtest(m1: list[dict], year: int, start_ts: int | None = None, end_ts:
         if entry_day != signal_day or entry_minute >= SESSION_END_MINUTE:
             i += 1
             continue
-        result = _simulate_trade(m1, entry_index, signal)
+        result = _simulate_trade(m1, entry_index, signal, end_ts=end_ts)
         trades.append({
             "side": signal["side"], "r": result["r"], "exit": result["exit"],
             "entry": result["entry"], "stop": result["stop"], "target": result["target"],
@@ -334,7 +341,7 @@ def fetch_live_m5_bars(api_key: str) -> list[dict]:
             if not all(math.isfinite(x) and x > 0 for x in values):
                 continue
             op, hi, lo, cl = values
-            if hi < max(op, hi if False else lo, cl) or lo > min(op, hi, cl):
+            if hi < max(op, lo, cl) or lo > min(op, hi, cl):
                 continue
             bars.append({"timestamp": int(stamp.timestamp()), "open": op,
                          "high": hi, "low": lo, "close": cl})
