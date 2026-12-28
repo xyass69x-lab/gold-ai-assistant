@@ -61,7 +61,8 @@ class AdamasTopDownTests(unittest.TestCase):
         result = analyze_adamas_topdown(bars)
         self.assertIn(result["phase"], {
             "WAIT_W1_DIRECTION", "TOPDOWN_CONFLICT", "WAIT_M30_ADAMAS",
-            "M30_AGAINST_W1", "READY", "INSUFFICIENT_HISTORY"
+            "M30_AGAINST_W1", "READY", "INSUFFICIENT_HISTORY",
+            "WAIT_M15_M5_CONFIRMATION", "LOWER_TIMEFRAME_CONFLICT"
         })
         if "timeframe_biases" in result.get("diagnostics", {}):
             self.assertEqual(
