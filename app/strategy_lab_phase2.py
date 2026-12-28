@@ -119,6 +119,55 @@ def run_phase2_grid(bars, cost_r=COST_R):
     return results
 
 
+
+def run_structural_oos_audit(bars, cost_r=COST_R):
+    """Detailed trade ledger for the fixed Structural strict OOS configuration."""
+    from datetime import datetime, timezone
+    if len(bars) < MIN_BARS + 10:
+        raise ValueError(f"Need at least {MIN_BARS+10} closed bars")
+    split = int(len(bars) * 0.70)
+    warm_start = max(0, split - MIN_BARS)
+    sample = bars[warm_start:]
+    start_index = split - warm_start
+    signals = _signals(sample, "structural")
+    rows, details = [], []
+    i = max(MIN_BARS, start_index)
+    while i < len(sample) - 1:
+        sig = signals[i]
+        if not sig or not _strict_confirmation(sample, i, sig):
+            i += 1
+            continue
+        entry_i = i + 1
+        entry = sample[entry_i]["open"]
+        risk = 1.2 * sig["atr"]
+        if risk <= 0:
+            i += 1
+            continue
+        net, exit_i, outcome, tp1_hit = _simulate_variant(
+            sample, entry_i, sig["side"], entry, risk, 2.0, 2.5, cost_r
+        )
+        stop = entry - risk if sig["side"] == "BUY" else entry + risk
+        tp1 = entry + (2.0*risk if sig["side"] == "BUY" else -2.0*risk)
+        tp2 = entry + (2.5*risk if sig["side"] == "BUY" else -2.5*risk)
+        def stamp(index):
+            return datetime.fromtimestamp(sample[index]["timestamp"], timezone.utc).strftime("%Y-%m-%d %H:%M")
+        details.append({
+            "side": sig["side"], "entry_time": stamp(entry_i), "exit_time": stamp(exit_i),
+            "entry": entry, "stop": stop, "tp1": tp1, "tp2": tp2,
+            "risk": risk, "exit": outcome, "tp1_hit": tp1_hit, "net_r": net,
+            "bars_held": exit_i-entry_i+1,
+        })
+        rows.append({"r": net, "side": sig["side"], "exit": outcome, "tp1_hit": tp1_hit})
+        i = exit_i + 1
+    stats = _stats(rows)
+    stats.update({
+        "bars": len(bars), "split_index": split, "oos_start": sample[start_index]["timestamp"],
+        "oos_end": sample[-1]["timestamp"], "details": details,
+        "filter": "strict", "stop": "atr_1.2", "tp1_r": 2.0, "tp2_r": 2.5,
+        "cost_r": cost_r, "timezone": "UTC",
+    })
+    return stats
+
 def run_asian_latest_completed_day(bars, cost_r=0.05, target_date=None):
     """Test the selected Asian setup on a specified or latest completed UTC trading day.
 
