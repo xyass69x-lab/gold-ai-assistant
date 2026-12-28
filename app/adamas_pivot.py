@@ -40,32 +40,6 @@ def _confirmed_swings(bars, left=2, right=2):
     return highs, lows
 
 
-def _daily_pivots(bars, current_day):
-    previous = [b for b in bars if datetime.fromtimestamp(
-        b["timestamp"], timezone.utc).date() < current_day]
-    if not previous:
-        return {}
-    last_day = datetime.fromtimestamp(previous[-1]["timestamp"], timezone.utc).date()
-    day_bars = [b for b in previous if datetime.fromtimestamp(
-        b["timestamp"], timezone.utc).date() == last_day]
-    if not day_bars:
-        return {}
-    h = max(x["high"] for x in day_bars)
-    l = min(x["low"] for x in day_bars)
-    c = day_bars[-1]["close"]
-    pp = (h + l + c) / 3.0
-    width = h - l
-    return {
-        "PP": pp, "R1": 2*pp-l, "R2": pp+width, "R3": h+2*(pp-l),
-        "S1": 2*pp-h, "S2": pp-width, "S3": l-2*(h-pp),
-        "CR1": c + width*1.1/12, "CR2": c + width*1.1/6,
-        "CR3": c + width*1.1/4, "CR4": c + width*1.1/2,
-        "CS1": c - width*1.1/12, "CS2": c - width*1.1/6,
-        "CS3": c - width*1.1/4, "CS4": c - width*1.1/2,
-        "source_day": last_day.isoformat(),
-    }
-
-
 def analyze_adamas_pivot(bars, min_score=78):
     """Return a selective BUY/SELL setup, or None when required confluence is absent."""
     if len(bars) < 230:
