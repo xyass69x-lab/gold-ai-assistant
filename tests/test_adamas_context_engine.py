@@ -54,6 +54,18 @@ class AdamasContextEngineTests(unittest.TestCase):
         self.assertEqual(h1[0]["timestamp"], bars[1]["timestamp"])
         self.assertEqual(h4[0]["timestamp"], bars[7]["timestamp"])
 
+
+    def test_timeframe_alignment_reports_partial_matches_separately(self):
+        from app.adamas_context_engine import _timeframe_alignment
+        result = _timeframe_alignment("SELL", "SELL", "NEUTRAL", "BUY", "SELL")
+        self.assertTrue(result["ltf_matches"])
+        self.assertFalse(result["h1_matches"])
+        self.assertFalse(result["h4_matches"])
+        self.assertTrue(result["primary_structure_matches"])
+        self.assertFalse(result["all_three_aligned"])
+        self.assertEqual(result["matching_directional_timeframes"], 1)
+        self.assertFalse(result["h4_not_opposing"])
+
     def test_analyzer_returns_diagnostic_phase_without_forcing_trade(self):
         result = analyze_adamas_context(make_bars())
         self.assertIn("phase", result)

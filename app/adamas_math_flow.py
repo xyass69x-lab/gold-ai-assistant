@@ -113,6 +113,9 @@ def adamas_brain_backtest_job(chat_id):
             "أسباب تعارض الهيكل: " + (" | ".join(f"{k}={v}" for k, v in result.get("structure_conflict_reasons", {}).items()) or "لا يوجد"),
             "أسباب رفض BOS/الاندفاع: " + (" | ".join(f"{k}={v}" for k, v in result.get("bos_rejection_reasons", {}).items()) or "لا يوجد"),
             "عدد تحقق الأدلة في صفقات OOS: " + " | ".join(f"{k}={v}" for k, v in result.get("evidence_pass_counts", {}).items()),
+            "تفصيل توافق الفريمات في صفقات OOS: " + " | ".join(
+                f"{k}={v}" for k, v in result.get("timeframe_alignment_counts", {}).items()
+            ),
         ]
         for n, trade in enumerate(result.get("trades", []), 1):
             entry_time = datetime.fromtimestamp(trade["entry_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

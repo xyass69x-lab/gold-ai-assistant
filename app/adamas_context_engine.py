@@ -131,6 +131,22 @@ def _zones(bars,bos_i,d,atr,sweep_extreme=None):
     return zones
 
 
+def _timeframe_alignment(direction, ltf_bias, mtf_bias, htf_bias, primary_structure):
+    """Explain per-timeframe agreement without changing the entry gate."""
+    result = {
+        "ltf_matches": ltf_bias == direction,
+        "h1_matches": mtf_bias == direction,
+        "h4_matches": htf_bias == direction,
+        "primary_structure_matches": primary_structure == direction,
+        "h4_not_opposing": htf_bias in (direction, "NEUTRAL"),
+    }
+    result["matching_directional_timeframes"] = sum(
+        (ltf_bias == direction, mtf_bias == direction, htf_bias == direction)
+    )
+    result["all_three_aligned"] = result["matching_directional_timeframes"] == 3
+    return result
+
+
 def analyze_adamas_context(bars,max_event_age=32):
     if len(bars)<100: return {"side":None,"phase":"INSUFFICIENT_HISTORY"}
     cur=bars[-1]; atr=_atr(bars)
@@ -217,7 +233,8 @@ def analyze_adamas_context(bars,max_event_age=32):
     bcd_proxy=span>=2.0*atr
     wick=(cur["high"]-max(cur["open"],cur["close"])) if d=="SELL" else (min(cur["open"],cur["close"])-cur["low"])
     rjb_proxy=wick/span>=.35
-    evidence={"htf_mtf_ltf_alignment":htf_bias==d and mtf_bias==d and bias==d,
+    timeframe_alignment = _timeframe_alignment(d, bias, mtf_bias, htf_bias, structure)
+    evidence={"htf_mtf_ltf_alignment":timeframe_alignment["all_three_aligned"],
       "valid_inducement_vidm":True,"internal_inducement_idmt":internal is not None,
       "liquidity_sweep":True,"bos_displacement":True,"ob_or_imbalance":bool(set(touched)&{"OB","IMB"}),
       "fibo_70_85":"FIBO_70_85" in touched,"flip_zone_proxy":"FZ_PROXY" in touched,
@@ -230,7 +247,7 @@ def analyze_adamas_context(bars,max_event_age=32):
       "tp2":entry+2.5*risk if d=="BUY" else entry-2.5*risk,"score":score,
       "candle_at":datetime.fromtimestamp(cur["timestamp"],timezone.utc).isoformat(),
       "diagnostics":{**diag,"bos_level":bos_level,"bos_index":bos_i,"zones":zones,
-       "touched_zones":touched,"evidence":evidence,
+       "touched_zones":touched,"evidence":evidence,"timeframe_alignment":timeframe_alignment,
        "method_note":"IFC/BCD/OB/BB/MB/FZ/RJB are OHLC proxies, not verified institutional orders or news attribution."}}
 
 
@@ -265,20 +282,32 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
         trades.append({"side":d,"entry_time":bars[ei]["timestamp"],"exit_time":bars[end]["timestamp"],
           "tp1_hit":hit,"outcome":outcome,"net_r":net,"phase":ph,"score":r["score"],
           "entry":entry,"stop":sl,"tp1":tp1,"tp2":tp2,"exit_price":simulated_exit,
-          "evidence":diag.get("evidence",{})})
+          "evidence":diag.get("evidence",{}),"timeframe_alignment":diag.get("timeframe_alignment",{})})
         i=end+1
     wins=sum(t["net_r"] for t in trades if t["net_r"]>0); losses=abs(sum(t["net_r"] for t in trades if t["net_r"]<0))
     eq=peak=dd=0
     for t in trades:
         eq+=t["net_r"]; peak=max(peak,eq); dd=max(dd,peak-eq)
     counts={}
+    alignment_counts = {
+        "ltf_matches": 0, "h1_matches": 0, "h4_matches": 0,
+        "primary_structure_matches": 0, "h4_not_opposing": 0,
+        "all_three_aligned": 0, "matching_directional_timeframes_total": 0,
+    }
     for t in trades:
         for k,v in t["evidence"].items(): counts[k]=counts.get(k,0)+int(bool(v))
+        alignment = t.get("timeframe_alignment", {})
+        for key in ("ltf_matches", "h1_matches", "h4_matches",
+                    "primary_structure_matches", "h4_not_opposing", "all_three_aligned"):
+            alignment_counts[key] += int(bool(alignment.get(key, False)))
+        alignment_counts["matching_directional_timeframes_total"] += int(
+            alignment.get("matching_directional_timeframes", 0)
+        )
     return {"bars":len(bars),"split_index":split,"oos_candles_evaluated":sum(phases.values()),
       "phase_counts":phases,"structure_conflict_reasons":conflicts,"bos_rejection_reasons":bos_rejections,
       "trades":trades,"oos_trades":len(trades),
       "tp1_success":sum(t["tp1_hit"] for t in trades),"losses_before_tp1":sum(t["outcome"]=="SL" for t in trades),
       "buy":sum(t["side"]=="BUY" for t in trades),"sell":sum(t["side"]=="SELL" for t in trades),
       "net_r":sum(t["net_r"] for t in trades),"profit_factor":wins/losses if losses else (99.0 if wins else None),
-      "max_drawdown_r":dd,"evidence_pass_counts":counts,
+      "max_drawdown_r":dd,"evidence_pass_counts":counts,"timeframe_alignment_counts":alignment_counts,
       "method":"ADAMAS 0.1 proxies; clock-aligned completed H1/H4 aggregation; 70/30 chronological OOS; next-open; SL-first; TP1 2R 50%; TP2 2.5R; cost 0.05R"}
