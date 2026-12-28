@@ -964,7 +964,7 @@ def source_history_report():
             ORDER BY id DESC LIMIT 10""").fetchall()
     lines = ["📚 YASS MATH FLOW — سجل عينات المصادر",
              f"عدد الأيام المسجلة: {count}",
-             "الهدف الأولي: 20 يوماً مختلفاً قبل تقييم أي علاقة إحصائية.", ""]
+             "نبدأ الاختبار من أول عينة؛ وتتحسن موثوقية المقارنة مع تراكم الأيام والظروف المختلفة.", ""]
     if not rows:
         lines.append("لا توجد عينات بعد. أرسل /sources_test لجمع أول عينة.")
     for row in rows:
