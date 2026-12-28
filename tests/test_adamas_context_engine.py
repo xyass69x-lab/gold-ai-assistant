@@ -55,6 +55,25 @@ class AdamasContextEngineTests(unittest.TestCase):
         self.assertEqual(h4[0]["timestamp"], bars[7]["timestamp"])
 
 
+    def test_vidm_rejects_unreclaimed_sweep_wicks(self):
+        bars = [
+            {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0},
+            {"open": 10.0, "high": 10.5, "low": 8.0, "close": 8.5},
+            {"open": 8.5, "high": 9.5, "low": 8.2, "close": 9.0},
+        ]
+        from app.adamas_context_engine import _vidm
+        self.assertIsNone(_vidm(bars, "BUY"))
+        self.assertIsNone(_vidm(bars, "SELL"))
+
+    def test_vidm_accepts_reclaim_then_directional_break(self):
+        bars = [
+            {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.0},
+            {"open": 9.2, "high": 10.0, "low": 8.8, "close": 9.2},
+            {"open": 9.2, "high": 10.5, "low": 9.0, "close": 10.2},
+        ]
+        from app.adamas_context_engine import _vidm
+        self.assertEqual(_vidm(bars, "BUY"), 1)
+
     def test_timeframe_alignment_reports_partial_matches_separately(self):
         from app.adamas_context_engine import _timeframe_alignment
         result = _timeframe_alignment("SELL", "SELL", "NEUTRAL", "BUY", "SELL")
