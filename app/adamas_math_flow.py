@@ -26,7 +26,6 @@ def format_adamas_signal(s):
         f"سحب السيولة: {f['liquidity_sweep']}\n"
         f"Order Block: {f['order_block']} | FVG صاعد/هابط: {f['bull_fvg']}/{f['bear_fvg']}\n"
         f"Fibonacci 0.70–0.85: BUY {f['fib_70_85_buy']} / SELL {f['fib_70_85_sell']}\n"
-        f""
         f"وقت الشمعة المغلقة UTC: {s['candle_at']}\n"
         "المصدر: Twelve Data XAU/USD Spot — OHLC M30. "
         "نماذج SMC تقديرات سعرية وليست دليلاً على أوامر بنكية فعلية.\n"
