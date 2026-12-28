@@ -16,7 +16,6 @@ from __future__ import annotations
 import csv
 import io
 import math
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -69,17 +68,14 @@ def _fetch_month(side: str, year: int, month: int) -> dict[int, tuple[float, flo
 
 
 def fetch_m1_bid_ask(year: int) -> list[dict]:
-    """Load synchronized monthly Dukascopy bid/ask M1 OHLC for Jan-Aug."""
-    jobs = [(side, year, month) for month in MONTHS for side in ("bid", "ask")]
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        futures = [pool.submit(_fetch_month, *job) for job in jobs]
-        loaded = [future.result() for future in futures]
-    by_key = {(side, month): data for (side, _, month), data in zip(jobs, loaded)}
+    """Load synchronized monthly Dukascopy data sequentially to cap peak RAM."""
     out = []
     for month in MONTHS:
-        bid = by_key[("bid", month)]
-        ask = by_key[("ask", month)]
-        for ts in sorted(set(bid).intersection(ask)):
+        # Keep only one month's Bid/Ask maps in memory at a time. Loading all
+        # 16 CSVs concurrently can exceed the Render instance's 512 MiB limit.
+        bid = _fetch_month("bid", year, month)
+        ask = _fetch_month("ask", year, month)
+        for ts in sorted(bid.keys() & ask.keys()):
             bo, bh, bl, bc = bid[ts]
             ao, ah, al, ac = ask[ts]
             if min(bo, bh, bl, bc, ao, ah, al, ac) <= 0:
@@ -93,7 +89,7 @@ def fetch_m1_bid_ask(year: int) -> list[dict]:
                 "low": (bl + al) / 2.0,
                 "close": (bc + ac) / 2.0,
             })
-    out.sort(key=lambda x: x["timestamp"])
+        del bid, ask
     return out
 
 
@@ -397,12 +393,19 @@ def analyze_live(m5_bars: list[dict]) -> dict | None:
 
 def run_research() -> dict:
     """2025 Jan-Apr train, 2025 May-Aug forward, and independent 2026 Jan-Aug."""
+    import gc
+
     m1_2025 = fetch_m1_bid_ask(2025)
     train_start = int(datetime(2025, 1, 1, 4, 0, tzinfo=timezone.utc).timestamp())
     forward_start = int(datetime(2025, 5, 1, 4, 0, tzinfo=timezone.utc).timestamp())
     forward_end = int(datetime(2025, 9, 1, 4, 0, tzinfo=timezone.utc).timestamp())
     train = run_backtest(m1_2025, 2025, start_ts=train_start, end_ts=forward_start)
     forward = run_backtest(m1_2025, 2025, start_ts=forward_start, end_ts=forward_end)
+    del m1_2025
+    gc.collect()
+
     m1_2026 = fetch_m1_bid_ask(2026)
     independent_2026 = run_backtest(m1_2026, 2026)
+    del m1_2026
+    gc.collect()
     return {"2025_train": train, "2025_forward": forward, "2026_independent": independent_2026}
