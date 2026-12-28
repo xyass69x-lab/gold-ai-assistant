@@ -166,8 +166,10 @@ def evaluate_structural_once():
                            "price": current["close"], "score": None, "factors": {}})
         return None
 
-    signals = _signals(closed, "structural")
-    sig = signals[-1]
+    # Include the forming candle as the next bar so the final closed candle
+    # is evaluated exactly like the backtest's signal candle (entry next open).
+    signals = _signals(closed + [current], "structural")
+    sig = signals[-2]
     candle = closed[-1]
     candle_key = datetime.fromtimestamp(candle["timestamp"], timezone.utc).isoformat()
     core.STATE.update({"status": "running", "message": "Structural Breakout Retest يعمل على M30",
