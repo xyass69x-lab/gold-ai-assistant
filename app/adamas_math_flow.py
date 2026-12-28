@@ -281,7 +281,7 @@ for route in core.app.routes:
                     core.send(chat_id, "بدأ اختبار ADAMAS فقط خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
                     return {"ok": True}
                 if chat_id and cmd == "/help":
-                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار تأكيدات الفريمات ودخول واحد\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار تأكيدات الفريمات ودخول واحد\n/precision_test اختبار YASS Precision البحثي\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
                     return {"ok": True}
             except Exception:
                 pass
