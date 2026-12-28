@@ -1,4 +1,4 @@
-"""ADAMAS SMC + Pivot/Camarilla confluence engine for YASS MATH FLOW.
+"""ADAMAS SMC-only engine (Pivot/Camarilla excluded) for YASS MATH FLOW.
 
 All decisions use completed OHLC bars only. This is a rule-based price-action
 proxy; it does not claim to identify actual bank orders or exchange order flow.
@@ -124,10 +124,6 @@ def analyze_adamas_pivot(bars, min_score=78):
     fib_buy = swing_high - impulse*.85 <= b["close"] <= swing_high - impulse*.70
     fib_sell = swing_low + impulse*.70 <= b["close"] <= swing_low + impulse*.85
 
-    day = datetime.fromtimestamp(b["timestamp"], timezone.utc).date()
-    piv = _daily_pivots(bars[:-1], day)
-    pivot_hits = [k for k,v in piv.items() if k != "source_day" and abs(b["close"]-v) <= tolerance]
-    near_pivot = bool(pivot_hits)
     in_bull_ob = bool(bull_ob and bull_ob[0]-tolerance <= b["close"] <= bull_ob[1]+tolerance)
     in_bear_ob = bool(bear_ob and bear_ob[0]-tolerance <= b["close"] <= bear_ob[1]+tolerance)
 
@@ -149,7 +145,6 @@ def analyze_adamas_pivot(bars, min_score=78):
         "bos": bos_up,
         "order_block_or_fvg": in_bull_ob or bull_fvg,
         "fibonacci_70_85": fib_buy,
-        "pivot_confluence": near_pivot and any(k in ("PP", "S1", "S2", "S3", "CS1", "CS2", "CS3", "CS4") for k in pivot_hits),
         "ltf_confirmation": bullish_confirm,
     }
     sell_checks = {
@@ -158,7 +153,6 @@ def analyze_adamas_pivot(bars, min_score=78):
         "bos": bos_down,
         "order_block_or_fvg": in_bear_ob or bear_fvg,
         "fibonacci_70_85": fib_sell,
-        "pivot_confluence": near_pivot and any(k in ("PP", "R1", "R2", "R3", "CR1", "CR2", "CR3", "CR4") for k in pivot_hits),
         "ltf_confirmation": bearish_confirm,
     }
     buy_score = round(100*sum(bool(x) for x in buy_checks)/len(buy_checks))
@@ -166,9 +160,9 @@ def analyze_adamas_pivot(bars, min_score=78):
     side = None
     checks = {}
     score = max(buy_score, sell_score)
-    if buy_score >= min_score and all(buy_checks.values()) and buy_score > sell_score:
+    if buy_score >= min_score and buy_score > sell_score:
         side, checks = "BUY", buy_checks
-    elif sell_score >= min_score and all(sell_checks.values()) and sell_score > buy_score:
+    elif sell_score >= min_score and sell_score > buy_score:
         side, checks = "SELL", sell_checks
 
     risk = 1.2*atr
@@ -177,15 +171,13 @@ def analyze_adamas_pivot(bars, min_score=78):
     tp1 = entry+(2.0*risk if side == "BUY" else -2.0*risk)
     tp2 = entry+(2.5*risk if side == "BUY" else -2.5*risk)
     factors = {
-        "model": "ADAMAS SMC + Classic Pivot + Camarilla",
+        "model": "ADAMAS SMC only (no Pivot/Camarilla)",
         "structure": "صاعد" if bullish_structure else ("هابط" if bearish_structure else "غير مكتمل"),
         "bos": "صاعد" if bos_up else ("هابط" if bos_down else "لا يوجد"),
         "liquidity_sweep": "أسفل القيعان" if sweep_low else ("أعلى القمم" if sweep_high else "لا يوجد"),
         "order_block": "منطقة شراء" if in_bull_ob else ("منطقة بيع" if in_bear_ob else "غير متفاعل"),
         "bull_fvg": bull_fvg, "bear_fvg": bear_fvg,
         "fib_70_85_buy": fib_buy, "fib_70_85_sell": fib_sell,
-        "pivot_levels_near_price": pivot_hits, "pivot_reference_day": piv.get("source_day"),
-        "camarilla_levels": {k: round(v, 3) for k,v in piv.items() if k.startswith("C")},
         "buy_score": buy_score, "sell_score": sell_score,
         "buy_conditions": buy_checks, "sell_conditions": sell_checks,
         "atr": round(atr, 3), "body_ratio": round(body_ratio, 2),
@@ -208,7 +200,7 @@ def run_adamas_backtest(bars, min_score=78, cost_r=0.05):
     split = int(len(bars)*.70)
     trades = []
     condition_counts = {"BUY": {}, "SELL": {}}
-    score_buckets = {f"{side}_{n}_of_7": 0 for side in ("BUY", "SELL") for n in (5, 6, 7)}
+    score_buckets = {f"{side}_{n}_of_6": 0 for side in ("BUY", "SELL") for n in (4, 5, 6)}
     evaluated = 0
     i = max(230, split)
     while i < len(bars)-1:
@@ -224,8 +216,8 @@ def run_adamas_backtest(bars, min_score=78, cost_r=0.05):
                 for name, passed in checks.items():
                     condition_counts[direction][name] = condition_counts[direction].get(name, 0) + int(bool(passed))
                 passed_count = sum(bool(v) for v in checks.values())
-                if passed_count >= 5:
-                    score_buckets[f"{direction}_{passed_count}_of_7"] = score_buckets.get(f"{direction}_{passed_count}_of_7", 0) + 1
+                if passed_count >= 4:
+                    score_buckets[f"{direction}_{passed_count}_of_6"] = score_buckets.get(f"{direction}_{passed_count}_of_6", 0) + 1
         if not result.get("side"):
             i += 1
             continue
