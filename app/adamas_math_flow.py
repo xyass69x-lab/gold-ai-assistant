@@ -93,7 +93,7 @@ def adamas_backtest_job(chat_id):
 
 def adamas_brain_backtest_job(chat_id):
     try:
-        bars = core.fetch_adamas_brain_bars(target_bars=20000)
+        bars = core.fetch_adamas_brain_bars(target_bars=5000)
         result = run_adamas_context_backtest(bars, cost_r=0.05, max_hold=24)
         pf = result["profit_factor"]
         pf_text = f"{pf:.2f}" if pf is not None else "—"
@@ -101,7 +101,7 @@ def adamas_brain_backtest_job(chat_id):
         phase_text = " | ".join(f"{k}={v}" for k, v in phases.items()) or "لا توجد مراحل مسجلة"
         lines = [
             "🧠 ADAMAS BRAIN — EXPERIMENTAL OOS",
-            f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30",
+            f"العينة: {result['bars']} شمعة M30 | الهدف 5,000 | تقسيم زمني 70/30",
             "قواعد ADAMAS: HTF/MTF/LTF + VIDM/IDMT + سيولة + BOS/اندفاع + POI/OB/IMB/FIBO 0.70–0.85/FZ/BB/MB/RJB",
             "IFC وBCD محسوبتان كسمات شموع OHLC تقريبية فقط؛ لا تثبتان تمويلاً بنكياً أو خبراً. بعض مناطق BB/MB/FZ/RJB تقريبية وتحتاج تحققاً بصرياً.",
             "الدخول: افتتاح الشمعة التالية | SL: ATR 1.2 | TP1: 2R (50%) | TP2: 2.5R | التكلفة: 0.05R | أقصى احتفاظ: 24 شمعة",
