@@ -160,7 +160,7 @@ def evaluate_structural_once():
 
     # Always manage an existing trade first; no overlapping positions.
     if _trade_row():
-        _monitor_open_trade([b for b in closed[-3:] if b["timestamp"] >= current["timestamp"] - 3*1800] + [current])
+        _monitor_open_trade(closed + [current])
         core.STATE.update({"status": "running", "message": "Structural Breakout Retest: متابعة الصفقة المفتوحة",
                            "last_check": core.now_iso(), "last_candle": datetime.fromtimestamp(closed[-1]["timestamp"], timezone.utc).isoformat(),
                            "price": current["close"], "score": None, "factors": {}})
@@ -228,12 +228,13 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
             core.send(chat_id, f"الحالة: {core.STATE.get('status')}\n{core.STATE.get('message')}\nآخر فحص: {core.STATE.get('last_check')}")
         elif command == "/signal":
             with closing(core.db()) as conn:
-                row = conn.execute("SELECT side,entry,stop,tp1,tp2,score,candle_at FROM signals ORDER BY id DESC LIMIT 1").fetchone()
+                row = conn.execute("""SELECT side,entry,stop,tp1,tp2,tp3,signal_candle
+                    FROM structural_trades ORDER BY id DESC LIMIT 1""").fetchone()
             if row:
-                side, entry, stop, tp1, tp2, score, stamp = row
-                core.send(chat_id, f"آخر سجل: {side} | Entry {entry:.3f} | SL {stop:.3f} | TP1 {tp1:.3f} | TP2 {tp2:.3f} | {stamp}")
+                side, entry, stop, tp1, tp2, tp3, stamp = row
+                core.send(chat_id, f"آخر إشارة: {side} | Entry {entry:.3f} | SL {stop:.3f} | TP1 {tp1:.3f} | TP2 {tp2:.3f} | TP3 {tp3:.3f} | {stamp}")
             else:
-                core.send(chat_id, "لا توجد إشارة محفوظة في جدول السجل القديم بعد.")
+                core.send(chat_id, "لا توجد إشارة Structural محفوظة حتى الآن.")
         elif command == "/results":
             row = _trade_row()
             if row:
