@@ -8,24 +8,20 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
-import html
-import os
+import io
 import re
 import subprocess
 import tempfile
-from html.parser import HTMLParser
 from pathlib import Path
 
 import requests
+from pypdf import PdfReader
 
 DUKASCOPY_TIMEOUT = 180
-CME_URL = "https://www.cmegroup.com/markets/metals/precious/gold/volume.html"
-
-
-def _previous_weekday(day: dt.date) -> dt.date:
-    while day.weekday() >= 5:
-        day -= dt.timedelta(days=1)
-    return day
+CME_BULLETIN_URL = (
+    "https://www.cmegroup.com/daily_bulletin/current/"
+    "Section02B_Summary_Volume_And_Open_Interest_Metals_Futures_And_Options.pdf"
+)
 
 
 def fetch_dukascopy_ticks(days: int = 1) -> dict:
@@ -34,7 +30,6 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
         raise ValueError("اختبار Dukascopy محدود من يوم إلى 3 أيام لتجنب تنزيل ضخم")
     today = dt.datetime.now(dt.timezone.utc).date()
     end = today
-    # Include weekend gaps so the range contains the latest completed trading day.
     start = end - dt.timedelta(days=max(days + 2, 3))
     with tempfile.TemporaryDirectory(prefix="mathflow_duka_") as tmp:
         cmd = [
@@ -53,36 +48,35 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
         if run.returncode != 0:
             detail = (run.stderr or run.stdout or "فشل التنزيل")[-500:]
             raise RuntimeError("Dukascopy: " + detail)
-        files = list(Path(tmp).glob("*.csv"))
+        files = sorted(Path(tmp).glob("*.csv"))
         if not files:
             raise RuntimeError("Dukascopy لم يرجع ملف CSV")
         count = 0
-        spread_sum = 0.0
-        bid_vol_sum = 0.0
-        ask_vol_sum = 0.0
+        spread_sum = bid_vol_sum = ask_vol_sum = 0.0
         first_ts = last_ts = None
-        with files[0].open(newline="", encoding="utf-8") as fh:
-            reader = csv.DictReader(fh)
-            required = {"timestamp", "askPrice", "bidPrice", "askVolume", "bidVolume"}
-            if not required.issubset(set(reader.fieldnames or [])):
-                raise RuntimeError("تنسيق Dukascopy غير متوقع؛ أوقفنا الحساب")
-            for row in reader:
-                try:
-                    ts = int(float(row["timestamp"]))
-                    ask = float(row["askPrice"])
-                    bid = float(row["bidPrice"])
-                    av = max(0.0, float(row["askVolume"]))
-                    bv = max(0.0, float(row["bidVolume"]))
-                    if ask <= 0 or bid <= 0 or ask < bid:
+        for file_path in files:
+            with file_path.open(newline="", encoding="utf-8") as fh:
+                reader = csv.DictReader(fh)
+                required = {"timestamp", "askPrice", "bidPrice", "askVolume", "bidVolume"}
+                if not required.issubset(set(reader.fieldnames or [])):
+                    raise RuntimeError("تنسيق Dukascopy غير متوقع؛ أوقفنا الحساب")
+                for row in reader:
+                    try:
+                        ts = int(float(row["timestamp"]))
+                        ask = float(row["askPrice"])
+                        bid = float(row["bidPrice"])
+                        av = max(0.0, float(row["askVolume"]))
+                        bv = max(0.0, float(row["bidVolume"]))
+                        if ask <= 0 or bid <= 0 or ask < bid:
+                            continue
+                    except (TypeError, ValueError):
                         continue
-                except (TypeError, ValueError):
-                    continue
-                count += 1
-                spread_sum += ask - bid
-                ask_vol_sum += av
-                bid_vol_sum += bv
-                first_ts = ts if first_ts is None else min(first_ts, ts)
-                last_ts = ts if last_ts is None else max(last_ts, ts)
+                    count += 1
+                    spread_sum += ask - bid
+                    ask_vol_sum += av
+                    bid_vol_sum += bv
+                    first_ts = ts if first_ts is None else min(first_ts, ts)
+                    last_ts = ts if last_ts is None else max(last_ts, ts)
         if not count:
             raise RuntimeError("Dukascopy لم يوفر ticks صالحة للفترة")
         total = ask_vol_sum + bid_vol_sum
@@ -98,72 +92,65 @@ def fetch_dukascopy_ticks(days: int = 1) -> dict:
             "quote_liquidity_imbalance_pct": imbalance,
             "first_timestamp_ms": first_ts,
             "last_timestamp_ms": last_ts,
+            "csv_files": len(files),
             "classification": "Bid/Ask displayed quote-volume imbalance; NOT executed trade delta/CVD",
         }
 
 
-class _TableParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.rows = []
-        self.row = None
-        self.cell = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "tr":
-            self.row = []
-        elif tag in ("td", "th") and self.row is not None:
-            self.cell = []
-
-    def handle_data(self, data):
-        if self.cell is not None:
-            self.cell.append(data)
-
-    def handle_endtag(self, tag):
-        if tag in ("td", "th") and self.cell is not None:
-            self.row.append(" ".join("".join(self.cell).split()))
-            self.cell = None
-        elif tag == "tr" and self.row is not None:
-            if self.row:
-                self.rows.append(self.row)
-            self.row = None
-
-
 def fetch_cme_gold_daily() -> dict:
-    """Read public CME Gold futures daily volume/OI page; no account/API key."""
+    """Parse the public CME daily Metals Futures & Options bulletin PDF."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; YASS-MATH-FLOW research)",
+        "Accept": "application/pdf,*/*",
+        "Referer": "https://www.cmegroup.com/market-data/daily-bulletin.html",
+    }
     try:
-        response = requests.get(CME_URL, headers={"User-Agent": "Mozilla/5.0 YASS-MATH-FLOW research"},
-                                timeout=25)
+        response = requests.get(CME_BULLETIN_URL, headers=headers, timeout=35)
         response.raise_for_status()
     except requests.RequestException as exc:
-        raise RuntimeError(f"تعذر الوصول إلى صفحة CME: {str(exc)[:180]}")
-    parser = _TableParser()
-    parser.feed(response.text)
-    rows = parser.rows
-    candidates = []
-    for row in rows:
-        joined = " | ".join(row)
-        if re.search(r"Gold Futures", joined, re.I) or re.search(r"100[- ]Ounce Gold", joined, re.I):
-            candidates.append(row)
-    if not candidates:
-        # The public CME page sometimes renders values in embedded markup; don't
-        # fabricate values when its table structure changes.
-        title = re.search(r"<title[^>]*>(.*?)</title>", response.text, re.I | re.S)
-        raise RuntimeError("لم أستطع تحديد صف Gold في جدول CME؛ " +
-                           (html.unescape(title.group(1)).strip() if title else "تغير تنسيق الصفحة"))
-    row = candidates[0]
-    numbers = []
-    for cell in row:
-        cleaned = cell.replace(",", "").replace("+", "").strip()
-        if re.fullmatch(r"-?\d+(?:\.\d+)?", cleaned):
-            numbers.append(float(cleaned))
+        raise RuntimeError(f"تعذر تنزيل تقرير CME الرسمي: {str(exc)[:180]}")
+    if not response.content.startswith(b"%PDF"):
+        raise RuntimeError("رابط CME لم يرجع ملف PDF صالحاً")
+    try:
+        reader = PdfReader(io.BytesIO(response.content))
+        text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    except Exception as exc:
+        raise RuntimeError(f"تعذر قراءة PDF من CME: {str(exc)[:150]}")
+    normalized = text.replace("\u00a0", " ")
+    row_match = re.search(
+        r"GC\s+COMEX\s+GOLD\s+FUTURES([^\n]*)",
+        normalized,
+        re.IGNORECASE,
+    )
+    if not row_match:
+        # Fallback for PDF extractors that wrap a table row over adjacent lines.
+        flat = re.sub(r"\s+", " ", normalized)
+        row_match = re.search(
+            r"GC\s+COMEX\s+GOLD\s+FUTURES(.*?)(?=\b[A-Z]{2,4}\s+[A-Z].{0,45}\bFUTURES\b|$)",
+            flat,
+            re.IGNORECASE,
+        )
+    if not row_match:
+        raise RuntimeError("التقرير وصل، لكن صف GC COMEX GOLD FUTURES غير موجود أو تغير تنسيقه")
+    row_text = re.sub(r"\s+", " ", row_match.group(0)).strip()
+    raw = re.findall(r"(?<![A-Za-z])[+-]?[\d,]+", row_match.group(1))
+    if len(raw) < 4:
+        raise RuntimeError("صف الذهب موجود لكن حقول Volume/OI غير مكتملة")
+    numbers = [int(value.replace(",", "").replace("+", "")) for value in raw]
+    bulletin_line = next((line for line in normalized.splitlines()
+                          if "PG02B" in line and re.search(r"\b20\d{2}\b", line)), "")
+    date_match = re.search(
+        r"([A-Z][a-z]{2},?\s+\d{1,2}\s+[A-Z][a-z]{2}\s+20\d{2})",
+        bulletin_line,
+    )
     return {
-        "source": "CME COMEX Gold Futures",
+        "source": "CME COMEX Gold Futures — Daily Bulletin",
         "status": "ok",
-        "row": row,
-        "numeric_fields": numbers,
-        "classification": "Daily futures volume/open-interest context; not intraday trade delta",
-        "page_url": CME_URL,
+        "trade_date": date_match.group(1) if date_match else None,
+        "row_values": numbers,
+        "row_text": row_text[:700],
+        "report_url": CME_BULLETIN_URL,
+        "classification": "Daily COMEX futures volume/OI context; not intraday spot delta",
     }
 
 
