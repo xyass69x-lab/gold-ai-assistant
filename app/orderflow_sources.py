@@ -154,17 +154,74 @@ def fetch_cme_gold_daily() -> dict:
     }
 
 
+def fetch_ashare_gold_daily(count: int = 5) -> dict:
+    """Fetch free daily COMEX Gold futures bars including volume and open interest."""
+    url = "https://api.ashareapi.com/v1/kline"
+    try:
+        response = requests.get(
+            url,
+            params={"code": "fuGC", "period": "day", "count": max(1, min(count, 30))},
+            headers={"Accept": "application/json", "User-Agent": "YASS-MATH-FLOW research"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise RuntimeError(f"A-Share API: {str(exc)[:180]}")
+    if not isinstance(payload, dict) or payload.get("ok") is False:
+        raise RuntimeError("A-Share API أعاد استجابة غير ناجحة أو غير متوقعة")
+    rows = payload.get("data")
+    if isinstance(rows, dict):
+        rows = rows.get("items") or rows.get("list") or rows.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError("A-Share API لم يرجع صفوف Gold Futures")
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            date = str(row.get("date") or row.get("datetime") or "")
+            close = float(row.get("last", row.get("close")))
+            volume = float(row["volume"])
+            oi = float(row.get("openInterest", row.get("open_interest")))
+            if not date or close <= 0 or volume < 0 or oi < 0:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        normalized.append({
+            "date": date, "close": close, "volume": volume, "open_interest": oi
+        })
+    if not normalized:
+        raise RuntimeError("A-Share API لم يوفر حقول date/last/volume/openInterest صالحة")
+    normalized.sort(key=lambda x: x["date"])
+    latest = normalized[-1]
+    return {
+        "source": "A-Share Data API — COMEX Gold Futures (fuGC)",
+        "status": "ok",
+        "instrument": "COMEX GC futures; not spot XAUUSD",
+        "frequency": "daily",
+        "rows": len(normalized),
+        "latest": latest,
+        "sample": normalized,
+        "api_source": payload.get("source"),
+        "tier": payload.get("tier"),
+        "endpoint": url,
+        "classification": "Daily futures volume and open interest; not intraday aggressor delta/CVD",
+    }
+
+
 def run_free_source_check() -> dict:
-    """Run both source checks; return partial successes without hiding failures."""
+    """Run free research feeds; return partial successes without hiding failures."""
     results = {}
-    try:
-        results["dukascopy"] = fetch_dukascopy_ticks(days=1)
-    except Exception as exc:
-        results["dukascopy"] = {"status": "error", "error": str(exc)}
-    try:
-        results["cme"] = fetch_cme_gold_daily()
-    except Exception as exc:
-        results["cme"] = {"status": "error", "error": str(exc)}
+    for key, fn in (
+        ("dukascopy", lambda: fetch_dukascopy_ticks(days=1)),
+        ("cme", fetch_cme_gold_daily),
+        ("ashare", fetch_ashare_gold_daily),
+    ):
+        try:
+            results[key] = fn()
+        except Exception as exc:
+            results[key] = {"status": "error", "error": str(exc)}
     results["research_only"] = True
     results["live_engine_changed"] = False
     return results
