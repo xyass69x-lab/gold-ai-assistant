@@ -13,6 +13,7 @@ import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
+from app.orderflow_sources import run_free_source_check
 from app.strategy_lab import run_three_strategy_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
 
@@ -887,6 +888,46 @@ def run_asian_week_job(chat_id):
 
 
 
+
+def run_free_sources_job(chat_id):
+    """Check free external order-flow research feeds; no live strategy changes."""
+    try:
+        result = run_free_source_check()
+        d = result["dukascopy"]
+        c = result["cme"]
+        lines = [
+            "🧪 YASS MATH FLOW — فحص مصادر البيانات المجانية",
+            "",
+            "1) Dukascopy — XAUUSD Tick / Bid-Ask",
+        ]
+        if d.get("status") == "ok":
+            imbalance = d.get("quote_liquidity_imbalance_pct")
+            lines.extend([
+                f"الحالة: متصل | عدد التغيرات: {d['ticks']}",
+                f"متوسط السبريد: {d['avg_spread']:.5f}",
+                f"حجم عروض Bid: {d['bid_quote_volume']:.3f} | Ask: {d['ask_quote_volume']:.3f}",
+                f"اختلال حجم عروض الأسعار: {imbalance:+.2f}%" if imbalance is not None else "اختلال الحجم: غير متاح",
+                "تنبيه: هذا اختلال أحجام عروض الأسعار المتاحة، وليس دلتا صفقات منفذة أو CVD.",
+            ])
+        else:
+            lines.append("الحالة: تعذر الجلب — " + str(d.get("error", "غير معروف"))[:350])
+        lines.extend(["", "2) CME / COMEX — Gold Futures Volume & Open Interest"])
+        if c.get("status") == "ok":
+            lines.extend(["الحالة: الصفحة متاحة", "صف CME: " + " | ".join(c.get("row", []))[:700],
+                          "تنبيه: بيانات يومية للسياق، وليست دلتا لحظية."])
+        else:
+            lines.append("الحالة: تعذر القراءة — " + str(c.get("error", "غير معروف"))[:350])
+        lines.extend([
+            "", "الحالة: فحص مصادر وتجربة مجانية فقط.",
+            "لم نستخدم CFTC، ولم نغير استراتيجية الإشارات الحية أو YASS PRIME AI.",
+            "لن ندخل هذه البيانات في قرار BUY/SELL حتى نتحقق من اكتمالها وتزامنها وجودتها."
+        ])
+        send(chat_id, "\n".join(lines))
+    except Exception as exc:
+        send(chat_id, "تعذر فحص مصادر البيانات: " + str(exc)[:300])
+
+
+
 def run_structural_sides_job(chat_id):
     """Compare BUY and SELL separately using the frozen Structural OOS setup."""
     try:
@@ -1024,6 +1065,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
+            "/sources_test — فحص Dukascopy وCME المجاني\n"
             "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
             "/structural_sides — مقارنة BUY وSELL منفصلين لنفس الإعداد\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
@@ -1102,6 +1144,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/asian_week":
         background_tasks.add_task(run_asian_week_job, chat_id)
         reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
+    elif cmd == "/sources_test":
+        background_tasks.add_task(run_free_sources_job, chat_id)
+        reply = "بدأ فحص Dukascopy وCME بالبيانات المجانية المتاحة 🧪\nسأرسل حالة كل مصدر هنا. هذا اختبار بحثي ولا يغيّر المحرك الحي."
     elif cmd == "/structural_detail":
         background_tasks.add_task(run_structural_audit_job, chat_id)
         reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
