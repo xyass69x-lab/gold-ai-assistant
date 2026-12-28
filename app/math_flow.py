@@ -911,7 +911,7 @@ def run_free_sources_job(chat_id):
             ])
         else:
             lines.append("الحالة: تعذر الجلب — " + str(d.get("error", "غير معروف"))[:350])
-        lines.extend(["", "3) A-Share Data API — COMEX Gold Futures (fuGC)"])
+        lines.extend(["", "2) A-Share Data API — COMEX Gold Futures (fuGC)"])
         if a.get("status") == "ok":
             latest = a["latest"]
             lines.extend([
