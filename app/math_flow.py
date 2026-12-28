@@ -59,6 +59,11 @@ def init_db():
             dukascopy_last_ms INTEGER, ashare_date TEXT, ashare_close REAL,
             ashare_volume REAL, ashare_open_interest REAL,
             dukascopy_status TEXT NOT NULL, ashare_status TEXT NOT NULL)""")
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(source_observations)").fetchall()}
+        for name, kind in (("tick_pressure_pct", "REAL"), ("delta_proxy", "REAL"),
+                           ("liquidity_top_price", "REAL"), ("liquidity_top_size", "REAL")):
+            if name not in existing:
+                conn.execute(f"ALTER TABLE source_observations ADD COLUMN {name} {kind}")
         conn.commit()
 
 
@@ -916,7 +921,11 @@ def save_source_observation(result):
             d.get("quote_liquidity_imbalance_pct") if d.get("status") == "ok" else None,
             d.get("last_timestamp_ms") if d.get("status") == "ok" else None,
             latest.get("date"), latest.get("close"), latest.get("volume"),
-            latest.get("open_interest"), d.get("status", "error"), a.get("status", "error")
+            latest.get("open_interest"), d.get("status", "error"), a.get("status", "error"),
+            d.get("tick_pressure_pct") if d.get("status") == "ok" else None,
+            d.get("delta_proxy") if d.get("status") == "ok" else None,
+            (d.get("top_liquidity_levels") or [{}])[0].get("price"),
+            (d.get("top_liquidity_levels") or [{}])[0].get("total_size")
         ))
         inserted = cur.rowcount == 1
         count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
@@ -937,7 +946,7 @@ def source_history_report():
     if not rows:
         lines.append("لا توجد عينات بعد. أرسل /sources_test لجمع أول عينة.")
     for row in rows:
-        stamp, imb, spread, day, close, vol, oi, ds, ass = row
+        stamp, imb, spread, day, close, vol, oi, ds, ass, pressure, delta, liq_price, liq_size = row
         im = f"{imb:+.2f}%" if imb is not None else "—"
         sp = f"{spread:.5f}" if spread is not None else "—"
         lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | spread {sp}")
