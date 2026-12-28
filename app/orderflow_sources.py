@@ -167,7 +167,10 @@ def run_free_source_check() -> dict:
         results["cme"] = {"status": "error", "error": str(exc)}
     results["research_only"] = True
     results["live_engine_changed"] = False
-    return resultsclass _CMEHTMLParser(__import__("html.parser", fromlist=["HTMLParser"]).HTMLParser):
+    return results
+
+
+class _CMEHTMLParser(__import__("html.parser", fromlist=["HTMLParser"]).HTMLParser):
     """Collect table rows and embedded script text without third-party parsers."""
     def __init__(self):
         super().__init__()
@@ -212,13 +215,13 @@ def _extract_cme_gold_row(html):
     parser.feed(html)
     for cells in parser.rows:
         joined = " | ".join(cells)
-        if re.search(r"\\bGold Futures\\b", joined, re.IGNORECASE) and re.search(r"\\bGC\\b", joined):
+        if re.search(r"\bGold Futures\b", joined, re.IGNORECASE) and re.search(r"\bGC\b", joined):
             return cells
     # Some CME pages hydrate their tables from JSON embedded in script tags.
-    scripts = "\\n".join(parser.scripts)
+    scripts = "\n".join(parser.scripts)
     for match in re.finditer(r".{0,250}Gold Futures.{0,500}", scripts, re.IGNORECASE | re.DOTALL):
-        fragment = re.sub(r"\\s+", " ", match.group(0))
-        if re.search(r"\\bGC\\b", fragment):
+        fragment = re.sub(r"\s+", " ", match.group(0))
+        if re.search(r"\bGC\b", fragment):
             return [fragment]
     return None
 
@@ -250,14 +253,14 @@ def fetch_cme_gold_daily() -> dict:
             # Expected public table columns include Product, Clearing, Globex,
             # Exchange, Volume, Open Interest. Preserve labels and avoid guessing
             # if a dynamic page returns a different structure.
-            numbers = re.findall(r"(?<![A-Za-z])[+-]?[\\d,]+", row_text)
+            numbers = re.findall(r"(?<![A-Za-z])[+-]?[\d,]+", row_text)
             values = [int(x.replace(",", "").replace("+", "")) for x in numbers]
             if len(values) < 2:
                 errors.append(f"{url}: صف الذهب موجود لكن Volume/OI غير مكتمل")
                 continue
             trade_date = None
             date_match = re.search(
-                r"Trade Date:\\s*([A-Za-z]+,?\\s+\\d{1,2}\\s+[A-Za-z]+\\s+20\\d{2})",
+                r"Trade Date:\s*([A-Za-z]+,?\s+\d{1,2}\s+[A-Za-z]+\s+20\d{2})",
                 html, re.IGNORECASE
             )
             if date_match:
