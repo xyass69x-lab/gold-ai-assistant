@@ -52,6 +52,13 @@ def init_db():
             side TEXT NOT NULL, entry REAL NOT NULL, stop REAL NOT NULL,
             tp1 REAL NOT NULL, tp2 REAL NOT NULL, score INTEGER NOT NULL,
             reason TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS source_observations(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, sample_key TEXT UNIQUE NOT NULL,
+            observed_at TEXT NOT NULL, dukascopy_ticks INTEGER, avg_spread REAL,
+            bid_quote_volume REAL, ask_quote_volume REAL, quote_imbalance_pct REAL,
+            dukascopy_last_ms INTEGER, ashare_date TEXT, ashare_close REAL,
+            ashare_volume REAL, ashare_open_interest REAL,
+            dukascopy_status TEXT NOT NULL, ashare_status TEXT NOT NULL)""")
         conn.commit()
 
 
@@ -889,10 +896,61 @@ def run_asian_week_job(chat_id):
 
 
 
+def save_source_observation(result):
+    """Save one deduplicated UTC-day research snapshot; never feeds live signals."""
+    d = result.get("dukascopy", {})
+    a = result.get("ashare", {})
+    latest = a.get("latest", {}) if a.get("status") == "ok" else {}
+    sample_day = datetime.now(timezone.utc).date().isoformat()
+    with closing(db()) as conn:
+        cur = conn.execute("""INSERT OR IGNORE INTO source_observations(
+            sample_key, observed_at, dukascopy_ticks, avg_spread, bid_quote_volume,
+            ask_quote_volume, quote_imbalance_pct, dukascopy_last_ms, ashare_date,
+            ashare_close, ashare_volume, ashare_open_interest,
+            dukascopy_status, ashare_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            sample_day, now_iso(),
+            d.get("ticks") if d.get("status") == "ok" else None,
+            d.get("avg_spread") if d.get("status") == "ok" else None,
+            d.get("bid_quote_volume") if d.get("status") == "ok" else None,
+            d.get("ask_quote_volume") if d.get("status") == "ok" else None,
+            d.get("quote_liquidity_imbalance_pct") if d.get("status") == "ok" else None,
+            d.get("last_timestamp_ms") if d.get("status") == "ok" else None,
+            latest.get("date"), latest.get("close"), latest.get("volume"),
+            latest.get("open_interest"), d.get("status", "error"), a.get("status", "error")
+        ))
+        inserted = cur.rowcount == 1
+        count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
+        conn.commit()
+    return inserted, count
+
+
+def source_history_report():
+    with closing(db()) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
+        rows = conn.execute("""SELECT observed_at, quote_imbalance_pct, avg_spread,
+            ashare_date, ashare_close, ashare_volume, ashare_open_interest,
+            dukascopy_status, ashare_status FROM source_observations
+            ORDER BY id DESC LIMIT 10""").fetchall()
+    lines = ["📚 YASS MATH FLOW — سجل عينات المصادر",
+             f"عدد الأيام المسجلة: {count}",
+             "الهدف الأولي: 20 يوماً مختلفاً قبل تقييم أي علاقة إحصائية.", ""]
+    if not rows:
+        lines.append("لا توجد عينات بعد. أرسل /sources_test لجمع أول عينة.")
+    for row in rows:
+        stamp, imb, spread, day, close, vol, oi, ds, ass = row
+        im = f"{imb:+.2f}%" if imb is not None else "—"
+        sp = f"{spread:.5f}" if spread is not None else "—"
+        lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | spread {sp}")
+        if day:
+            lines.append(f"A-Share {day} | close {close} | Volume {vol} | OI {oi}")
+    lines.extend(["", "سجل بحثي وصفي فقط؛ لا يصدر إشارات ولا يغير BUY/SELL."])
+    return "\n".join(lines)
+
 def run_free_sources_job(chat_id):
     """Check free external order-flow research feeds; no live strategy changes."""
     try:
         result = run_free_source_check()
+        inserted, sample_count = save_source_observation(result)
         d = result["dukascopy"]
         a = result["ashare"]
         lines = [
@@ -924,7 +982,8 @@ def run_free_sources_job(chat_id):
         else:
             lines.append("الحالة: تعذر الجلب — " + str(a.get("error", "غير معروف"))[:350])
         lines.extend([
-            "", "الحالة: فحص مصادر وتجربة مجانية فقط.",
+            "", f"حُفظت عينة اليوم: {'نعم' if inserted else 'لا، مكررة'} | إجمالي الأيام: {sample_count}.",
+            "الحالة: فحص مصادر وتجربة مجانية فقط.",
             "لم نستخدم CFTC، ولم نغير استراتيجية الإشارات الحية أو YASS PRIME AI.",
             "لن ندخل هذه البيانات في قرار BUY/SELL حتى نتحقق من اكتمالها وتزامنها وجودتها."
         ])
@@ -1072,6 +1131,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/sources_test — فحص Dukascopy وA-Share المجانية\n"
+            "/sources_history — عرض سجل عينات المصادر\n"
             "/structural_detail — تفاصيل صفقات Structural خارج العينة\n"
             "/structural_sides — مقارنة BUY وSELL منفصلين لنفس الإعداد\n"
             "/asian_day YYYY-MM-DD — اختبار Asian Range على تاريخ محدد\n"
@@ -1152,7 +1212,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         reply = "بدأ اختبار Asian Range للأسبوع 14–18 ديسمبر 2026 🧪\nسأرسل النتائج اليومية والإجمالية عند اكتماله."
     elif cmd == "/sources_test":
         background_tasks.add_task(run_free_sources_job, chat_id)
-        reply = "بدأ فحص Dukascopy وA-Share بالبيانات المجانية المتاحة 🧪\nسأرسل حالة كل مصدر هنا. هذا اختبار بحثي ولا يغيّر المحرك الحي."
+        reply = "بدأ فحص Dukascopy وA-Share بالبيانات المجانية المتاحة 🧪\nسيتم حفظ عينة واحدة يومياً للبحث فقط، دون تغيير المحرك الحي."
+    elif cmd == "/sources_history":
+        reply = source_history_report()
     elif cmd == "/structural_detail":
         background_tasks.add_task(run_structural_audit_job, chat_id)
         reply = "بدأ تدقيق صفقات Structural خارج العينة بالإعداد المثبت 🧪\nسأرسل تفاصيل الدخول والخروج لكل صفقة. المحرك الحي لم يتغير."
