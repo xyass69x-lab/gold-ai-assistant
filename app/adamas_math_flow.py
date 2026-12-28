@@ -155,8 +155,8 @@ def structural_fixed_points_test_job(chat_id):
             pf = stats["profit_factor"]
             pf_text = f"{pf:.2f}" if pf is not None else "—"
             return (
-                f"صفقات={stats['trades']} | موجبة={stats['positive_trades']} | سالبة={stats['negative_trades']}\\n"
-                f"TP1={stats['tp1_hit']} | TP2={stats['tp2_hit']} | TP3={stats['tp3_hit']}\\n"
+                f"صفقات={stats['trades']} | موجبة={stats['positive_trades']} | سالبة={stats['negative_trades']}\n"
+                f"TP1={stats['tp1_hit']} | TP2={stats['tp2_hit']} | TP3={stats['tp3_hit']}\n"
                 f"Net={stats['net_usd']:+.2f}$ ({stats['net_r']:+.2f}R) | PF={pf_text} | "
                 f"DD={stats['max_drawdown_usd']:.2f}$ | BUY={stats['buy']} | SELL={stats['sell']}"
             )
@@ -179,7 +179,7 @@ def structural_fixed_points_test_job(chat_id):
                 f"TP1/2/3 {trade['targets'][0]:.3f}/{trade['targets'][1]:.3f}/{trade['targets'][2]:.3f} | "
                 f"{hit} | {trade['exit']} | {trade['pnl_usd']:+.2f}$"
             )
-        message = "\\n".join(lines)
+        message = "\n".join(lines)
         for start in range(0, len(message), 3900):
             core.send(chat_id, message[start:start + 3900])
     except Exception as exc:
