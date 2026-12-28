@@ -70,7 +70,21 @@ def fetch_candles(force_refresh=False):
         "apikey": api_key,
     }
     try:
-        response = requests.get(API_URL, params=params, headers=HEADERS, timeout=20)
+        # Retry transient provider/network resets without changing symbols,
+        # candle size, API key, or the shared market-data cache.
+        response = None
+        last_error = None
+        for attempt in range(3):
+            try:
+                response = requests.get(API_URL, params=params, headers=HEADERS, timeout=(10, 45))
+                break
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                last_error = exc
+                if attempt >= 2:
+                    raise
+                time.sleep(2 * (attempt + 1))
+        if response is None:
+            raise last_error or requests.ConnectionError("No response from Twelve Data")
         if response.status_code == 429:
             retry_after = response.headers.get("Retry-After", "")
             try:
