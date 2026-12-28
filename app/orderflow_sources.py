@@ -16,11 +16,6 @@ from pathlib import Path
 import requests
 
 DUKASCOPY_TIMEOUT = 180
-CME_BULLETIN_URL = (
-    "https://www.cmegroup.com/daily_bulletin/current/"
-    "Section02B_Summary_Volume_And_Open_Interest_Metals_Futures_And_Options.pdf"
-)
-
 
 def fetch_dukascopy_ticks(days: int = 1) -> dict:
     """Download a short recent XAUUSD tick sample via the free dukascopy-node CLI."""
