@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from app.adamas_topdown_engine import _aggregate_calendar, _last_completed_week_bias, analyze_adamas_topdown
@@ -69,6 +70,51 @@ class AdamasTopDownTests(unittest.TestCase):
                 set(result["diagnostics"]["timeframe_biases"]),
                 {"w1", "d1", "h4", "h1", "m30", "m15", "m5"}
             )
+
+
+    def test_one_opposing_intermediate_timeframe_does_not_veto_single_entry(self):
+        bars = make_week_bars(16)
+        weekly = [{"timestamp": 1, "open": 100, "close": 90, "high": 101, "low": 89}]
+        with patch("app.adamas_topdown_engine._aggregate_calendar",
+                   side_effect=lambda data, seconds: weekly if seconds == 604800 else [bars[0]] * 40), \
+             patch("app.adamas_topdown_engine._aggregate", return_value=[bars[0]] * 50), \
+             patch("app.adamas_topdown_engine._timeframe_bias",
+                   side_effect=["SELL", "BUY", "NEUTRAL", "NEUTRAL", "SELL", "NEUTRAL"]), \
+             patch("app.adamas_topdown_engine.analyze_adamas_context",
+                   return_value={"side": "SELL", "phase": "READY", "score": 80}):
+            result = analyze_adamas_topdown(bars, bars[-200:], bars[-300:])
+        self.assertEqual(result["side"], "SELL")
+        self.assertEqual(result["phase"], "READY")
+        self.assertEqual(result["diagnostics"]["opposing_timeframes"], ["h4"])
+        self.assertEqual(result["diagnostics"]["supporting_timeframes"], ["d1", "m15"])
+
+    def test_m15_or_m5_confirmation_is_required_but_neutral_other_frames_are_allowed(self):
+        bars = make_week_bars(16)
+        weekly = [{"timestamp": 1, "open": 100, "close": 90, "high": 101, "low": 89}]
+        with patch("app.adamas_topdown_engine._aggregate_calendar",
+                   side_effect=lambda data, seconds: weekly if seconds == 604800 else [bars[0]] * 40), \
+             patch("app.adamas_topdown_engine._aggregate", return_value=[bars[0]] * 50), \
+             patch("app.adamas_topdown_engine._timeframe_bias",
+                   side_effect=["NEUTRAL", "NEUTRAL", "NEUTRAL", "NEUTRAL", "SELL", "NEUTRAL"]), \
+             patch("app.adamas_topdown_engine.analyze_adamas_context",
+                   return_value={"side": "SELL", "phase": "READY", "score": 80}):
+            result = analyze_adamas_topdown(bars, bars[-200:], bars[-300:])
+        self.assertEqual(result["side"], "SELL")
+        self.assertEqual(result["diagnostics"]["confirmation_score"], 1)
+
+    def test_without_any_lower_timeframe_support_no_entry_is_created(self):
+        bars = make_week_bars(16)
+        weekly = [{"timestamp": 1, "open": 100, "close": 90, "high": 101, "low": 89}]
+        with patch("app.adamas_topdown_engine._aggregate_calendar",
+                   side_effect=lambda data, seconds: weekly if seconds == 604800 else [bars[0]] * 40), \
+             patch("app.adamas_topdown_engine._aggregate", return_value=[bars[0]] * 50), \
+             patch("app.adamas_topdown_engine._timeframe_bias",
+                   side_effect=["SELL", "SELL", "NEUTRAL", "NEUTRAL", "BUY", "NEUTRAL"]), \
+             patch("app.adamas_topdown_engine.analyze_adamas_context",
+                   return_value={"side": "SELL", "phase": "READY", "score": 80}):
+            result = analyze_adamas_topdown(bars, bars[-200:], bars[-300:])
+        self.assertIsNone(result["side"])
+        self.assertEqual(result["phase"], "WAIT_TIMEFRAME_CONFIRMATION")
 
 
 if __name__ == "__main__":

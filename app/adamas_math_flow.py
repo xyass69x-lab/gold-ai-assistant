@@ -168,8 +168,8 @@ def adamas_topdown_backtest_job(chat_id):
         lines = [
             "🧭 ADAMAS TOP-DOWN BRAIN — EXPERIMENTAL OOS",
             f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30 | شموع OOS: {result['oos_candles_evaluated']}",
-            "التسلسل: W1 (شمعة مكتملة واحدة) → D1 → H4 → H1 → M30 ADAMAS → M15 → M5؛ بيانات M15/M5 أصلية",
-            "القاعدة: W1 لازم يكون واضحاً؛ D1/H4/H1 لا تعاكسه؛ وإشارة M30 لازم توافق اتجاه W1. الحياد في الفريمات الوسيطة مسموح.",
+            "المنهج: W1 يحدد الاتجاه؛ D1/H4/H1/M15/M5 أدلة تأكيد مرنة وليست بوابات متسلسلة؛ M30 ADAMAS يحدد فرصة واحدة، وM15/M5 يساعدان في توقيت الدخول. بيانات M15/M5 أصلية.",
+            "القاعدة: لا يلغي فريم محايد أو مخالف وحده الفرصة؛ يلزم صافي تأكيد موجب من الفريمات، مع تأكيد واحد على الأقل من M15/M5، وتطابق فرصة M30 مع اتجاه W1.",
             "الدخول: افتتاح الشمعة التالية | SL ATR 1.2 | TP1 2R (50%) | TP2 2.5R | تكلفة 0.05R | أقصى احتفاظ 24 شمعة",
             f"صفقات OOS: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
             f"BUY: {result['buy']} | SELL: {result['sell']}",
@@ -226,7 +226,7 @@ async def setup_adamas_telegram():
             {"command": "history", "description": "آخر الإشارات"},
             {"command": "backtest", "description": "اختبار ADAMAS فقط خارج العينة"},
             {"command": "brainbacktest", "description": "اختبار ADAMAS BRAIN البحثي"},
-            {"command": "topdownbacktest", "description": "اختبار الاتجاه من الأسبوعي إلى M30"},
+            {"command": "topdownbacktest", "description": "اختبار تأكيدات الفريمات ودخول واحد"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
     except Exception as exc:
@@ -258,7 +258,7 @@ for route in core.app.routes:
                     core.send(chat_id, "بدأ اختبار ADAMAS فقط خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
                     return {"ok": True}
                 if chat_id and cmd == "/help":
-                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار الاتجاه من الأسبوعي إلى M30\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS ONLY\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS فقط خارج العينة\n/brainbacktest اختبار ADAMAS BRAIN الحالي\n/topdownbacktest اختبار تأكيدات الفريمات ودخول واحد\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
                     return {"ok": True}
             except Exception:
                 pass

@@ -88,7 +88,7 @@ def _last_completed_week_bias(weekly_bars):
 
 
 def analyze_adamas_topdown(bars, m15_bars=None, m5_bars=None):
-    """W1 -> D1 -> H4 -> H1 -> M30; only completed higher-timeframe bars."""
+    """Use W1 as directional anchor, timeframe evidence as confirmations, and emit one M30 setup."""
     if len(bars) < 500:
         return {"side": None, "phase": "INSUFFICIENT_HISTORY"}
 
@@ -117,7 +117,7 @@ def analyze_adamas_topdown(bars, m15_bars=None, m5_bars=None):
             "close": weekly_candle["close"],
             "method": "single last completed weekly candle; close > open = BUY, close < open = SELL",
         } if weekly_candle else None),
-        "topdown_rule": "Single last completed W1 candle; D1/H4/H1 cannot oppose; M30 setup and M15/M5 biases must match W1",
+        "topdown_rule": "W1 sets direction; D1/H4/H1/M15/M5 are weighted confirmation evidence, not sequential mandatory gates; one matching M30 ADAMAS setup produces one entry",
         "lower_timeframe_bars": {"m15": len(m15_bars or []), "m5": len(m5_bars or [])},
     }
 
@@ -125,20 +125,8 @@ def analyze_adamas_topdown(bars, m15_bars=None, m5_bars=None):
     if weekly_side == "NEUTRAL":
         return {"side": None, "phase": "WAIT_W1_DIRECTION", "diagnostics": diag}
 
-    opposing = [tf for tf in ("d1", "h4", "h1") if biases[tf] not in (weekly_side, "NEUTRAL")]
-    if opposing:
-        diag["opposing_timeframes"] = opposing
-        return {"side": None, "phase": "TOPDOWN_CONFLICT", "diagnostics": diag}
-
-    lower_missing = [tf for tf in ("m15", "m5") if biases[tf] == "NEUTRAL"]
-    if lower_missing:
-        diag["waiting_lower_timeframes"] = lower_missing
-        return {"side": None, "phase": "WAIT_M15_M5_CONFIRMATION", "diagnostics": diag}
-    lower_opposing = [tf for tf in ("m15", "m5") if biases[tf] != weekly_side]
-    if lower_opposing:
-        diag["opposing_lower_timeframes"] = lower_opposing
-        return {"side": None, "phase": "LOWER_TIMEFRAME_CONFLICT", "diagnostics": diag}
-
+    # A single opposing or neutral timeframe never vetoes a setup by itself.
+    # Require at least one net confirmation and at least one M15/M5 supporter.
     setup = analyze_adamas_context(bars)
     diag["base_phase"] = setup.get("phase")
     diag["base_diagnostics"] = setup.get("diagnostics", {})
@@ -148,9 +136,21 @@ def analyze_adamas_topdown(bars, m15_bars=None, m5_bars=None):
         diag["setup_side"] = setup["side"]
         return {"side": None, "phase": "M30_AGAINST_W1", "diagnostics": diag}
 
-    diag["aligned_higher_timeframes"] = sum(
-        biases[tf] == weekly_side for tf in ("d1", "h4", "h1")
-    )
+    evidence_frames = ("d1", "h4", "h1", "m15", "m5")
+    supporting = [tf for tf in evidence_frames if biases[tf] == weekly_side]
+    opposing = [tf for tf in evidence_frames if biases[tf] not in (weekly_side, "NEUTRAL")]
+    neutral = [tf for tf in evidence_frames if biases[tf] == "NEUTRAL"]
+    confirmation_score = len(supporting) - len(opposing)
+    lower_supporting = [tf for tf in ("m15", "m5") if biases[tf] == weekly_side]
+    diag.update({
+        "supporting_timeframes": supporting,
+        "opposing_timeframes": opposing,
+        "neutral_timeframes": neutral,
+        "confirmation_score": confirmation_score,
+        "aligned_higher_timeframes": sum(biases[tf] == weekly_side for tf in ("d1", "h4", "h1")),
+    })
+    if confirmation_score < 1 or not lower_supporting:
+        return {"side": None, "phase": "WAIT_TIMEFRAME_CONFIRMATION", "diagnostics": diag}
     return {
         **setup,
         "diagnostics": {**diag, **setup.get("diagnostics", {}),
