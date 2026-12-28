@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 
 from app.adamas_context_engine import (
     analyze_adamas_context,
+    run_adamas_context_backtest,
     _confirmed_pivots,
 )
 
@@ -41,6 +42,13 @@ class AdamasContextEngineTests(unittest.TestCase):
         self.assertIn("phase", result)
         self.assertIn("side", result)
         self.assertTrue(result["side"] is None or result["side"] in ("BUY", "SELL"))
+
+    def test_oos_backtest_reports_phase_counts_and_metrics(self):
+        result = run_adamas_context_backtest(make_bars(520))
+        self.assertEqual(result["split_index"], 364)
+        self.assertGreater(result["oos_candles_evaluated"], 0)
+        self.assertIn("phase_counts", result)
+        self.assertIn("profit_factor", result)
 
     def test_ready_signal_has_ordered_risk_levels(self):
         # This assertion is conditional because the synthetic series is not
