@@ -123,6 +123,65 @@ def atr(bars, period=14):
     return out
 
 
+def fetch_adamas_brain_bars(target_bars=20000):
+    """Fetch up to target_bars closed M30 candles in <=5000-point historical pages.
+    Isolated research fetch; does not alter the live candle cache.
+    """
+    global COOLDOWN_UNTIL
+    if time.time() < COOLDOWN_UNTIL:
+        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
+    if not TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
+
+    collected = {}
+    end_date = None
+    pages = (int(target_bars) + 4999) // 5000
+    for page in range(pages):
+        params = {
+            "symbol": "XAU/USD", "interval": "30min", "outputsize": 5000,
+            "timezone": "UTC", "apikey": TWELVE_KEY,
+        }
+        if end_date:
+            params["end_date"] = end_date
+        try:
+            response = requests.get(API_URL, params=params, timeout=45)
+            if response.status_code == 429:
+                COOLDOWN_UNTIL = time.time() + 1800
+                raise RuntimeError("Twelve Data أعاد 429؛ أوقفنا جلب العينة لمدة 30 دقيقة")
+            response.raise_for_status()
+            payload = response.json()
+        except requests.RequestException as exc:
+            raise RuntimeError(f"تعذر جلب صفحة تاريخية {page+1}: {str(exc)[:160]}")
+        if payload.get("status") == "error" or "values" not in payload:
+            raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير التاريخ"))[:160])
+
+        page_timestamps = []
+        now = int(time.time())
+        for item in payload["values"]:
+            try:
+                o, h, low, close = [float(item[k]) for k in ("open", "high", "low", "close")]
+                if min(o, h, low, close) <= 0 or h < max(o, low, close) or low > min(o, h, close):
+                    continue
+                ts = parse_time(item["datetime"])
+                if ts + 1800 <= now:
+                    collected[ts] = {"timestamp": ts, "open": o, "high": h, "low": low, "close": close}
+                    page_timestamps.append(ts)
+            except (KeyError, TypeError, ValueError):
+                continue
+
+        if len(collected) >= target_bars or len(page_timestamps) < 2:
+            break
+        oldest = min(page_timestamps)
+        end_date = datetime.fromtimestamp(oldest - 1800, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        if page + 1 < pages:
+            time.sleep(8)  # Keep paged history requests below common per-minute limits.
+
+    bars = [collected[k] for k in sorted(collected)]
+    if len(bars) < MIN_BARS:
+        raise RuntimeError(f"البيانات التاريخية غير كافية: {len(bars)} شمعة مغلقة")
+    return bars[-target_bars:]
+
+
 def fetch_backtest_bars():
     """Fetch a longer, isolated historical sample for diagnostics; live engine keeps fetch_bars()."""
     global COOLDOWN_UNTIL
