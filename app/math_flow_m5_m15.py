@@ -16,12 +16,31 @@ def _ts(value):
 def fetch_bars(interval):
     if not KEY:
         raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط")
-    r = requests.get(API_URL, params={"symbol":"XAU/USD","interval":interval,
-        "outputsize":5000,"timezone":"UTC","apikey":KEY}, timeout=55)
-    if r.status_code == 429:
-        raise RuntimeError("Twelve Data rate limit (429) أثناء جلب "+interval)
-    r.raise_for_status()
-    payload=r.json()
+    params={"symbol":"XAU/USD","interval":interval,
+        "outputsize":5000,"timezone":"UTC","apikey":KEY}
+    last_error = None
+    # Retry brief upstream disconnects/rate limits; this is research-only and
+    # must fail clearly rather than returning partial or fabricated candles.
+    for attempt in range(4):
+        try:
+            r = requests.get(API_URL, params=params, timeout=(10, 90))
+            if r.status_code == 429:
+                last_error = RuntimeError("Twelve Data rate limit (429) أثناء جلب "+interval)
+                if attempt < 3:
+                    time.sleep(5 * (attempt + 1))
+                    continue
+                raise last_error
+            r.raise_for_status()
+            payload = r.json()
+            break
+        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
+            last_error = exc
+            if attempt < 3:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise RuntimeError(f"انقطع الاتصال بمصدر Twelve Data أثناء جلب {interval} بعد 4 محاولات: {exc}") from exc
+    else:
+        raise RuntimeError(f"تعذر جلب بيانات {interval}: {last_error}")
     if payload.get("status")=="error" or "values" not in payload:
         raise RuntimeError("Twelve Data "+interval+": "+str(payload.get("message","لا توجد بيانات"))[:180])
     seconds=300 if interval=="5min" else 900
