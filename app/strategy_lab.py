@@ -194,3 +194,94 @@ def run_three_strategy_backtest(bars, cost_r=COST_R):
             "out_of_sample": test,
         }
     return results
+
+
+
+def run_structural_fixed_points_test(bars, max_hold=24):
+    """Re-measure the existing Structural Breakout Retest signals with fixed point exits.
+    Signal generation is unchanged; only SL/TP measurement differs.
+    100 points = $10 on the tested XAU/USD quote convention.
+    """
+    if len(bars) < MIN_BARS + 2:
+        raise ValueError(f"Need at least {MIN_BARS+2} closed bars")
+    signals = _signals(bars, "structural")
+
+    def evaluate(sample):
+        rows = []
+        i = MIN_BARS
+        while i < len(sample) - 1:
+            sig = signals[i] if sample is bars else None
+            if sample is not bars:
+                break
+            if not sig:
+                i += 1
+                continue
+            entry_i = i + 1
+            entry = bars[entry_i]["open"]
+            side = sig["side"]
+            if side == "BUY":
+                stop, targets = entry - 12.0, [entry + 10.0, entry + 15.0, entry + 25.0]
+            else:
+                stop, targets = entry + 12.0, [entry - 10.0, entry - 15.0, entry - 25.0]
+            remaining = 3
+            pnl = 0.0
+            tp_hits = [False, False, False]
+            last = min(len(bars)-1, entry_i + max_hold)
+            exit_i = last
+            outcome = "TIME"
+            for j in range(entry_i, last + 1):
+                candle = bars[j]
+                stop_hit = candle["low"] <= stop if side == "BUY" else candle["high"] >= stop
+                if stop_hit:
+                    pnl -= 12.0 * remaining / 3.0
+                    remaining = 0
+                    exit_i, outcome = j, "SL"
+                    break
+                for k, target in enumerate(targets):
+                    if not tp_hits[k]:
+                        hit = candle["high"] >= target if side == "BUY" else candle["low"] <= target
+                        if hit:
+                            tp_hits[k] = True
+                            pnl += [10.0, 15.0, 25.0][k] / 3.0
+                            remaining -= 1
+                if remaining == 0:
+                    exit_i, outcome = j, "TP3"
+                    break
+            if remaining:
+                close = bars[exit_i]["close"]
+                move = (close-entry) if side == "BUY" else (entry-close)
+                pnl += move * remaining / 3.0
+            rows.append({"pnl": pnl, "r": pnl / 12.0, "side": side, "tp1": tp_hits[0],
+                         "tp2": tp_hits[1], "tp3": tp_hits[2], "exit": outcome})
+            i = exit_i + 1
+        gross_profit = sum(x["pnl"] for x in rows if x["pnl"] > 0)
+        gross_loss = abs(sum(x["pnl"] for x in rows if x["pnl"] < 0))
+        equity = peak = dd = 0.0
+        for x in rows:
+            equity += x["r"]
+            peak = max(peak, equity)
+            dd = max(dd, peak-equity)
+        return {
+            "trades": len(rows), "tp1": sum(x["tp1"] for x in rows),
+            "tp2": sum(x["tp2"] for x in rows), "tp3": sum(x["tp3"] for x in rows),
+            "net_usd": sum(x["pnl"] for x in rows), "net_r": sum(x["r"] for x in rows),
+            "profit_factor": gross_profit/gross_loss if gross_loss else (99.0 if gross_profit else None),
+            "max_drawdown_r": dd, "buy": sum(x["side"] == "BUY" for x in rows),
+            "sell": sum(x["side"] == "SELL" for x in rows),
+        }
+
+    split = int(len(bars) * 0.70)
+    full = evaluate(bars)
+    # For train/OOS, recompute signals within each period, retaining the original signal rules.
+    def period_stats(period_bars):
+        nonlocal signals
+        old_bars, old_signals = bars, signals
+        bars_local = period_bars
+        bars = bars_local
+        signals = _signals(bars, "structural")
+        result = evaluate(bars)
+        bars, signals = old_bars, old_signals
+        return result
+    return {"bars": len(bars), "full": full,
+            "train": period_stats(bars[:split]),
+            "oos": period_stats(bars[max(0, split-MIN_BARS):])}
