@@ -912,7 +912,8 @@ def save_source_observation(result):
             sample_key, observed_at, dukascopy_ticks, avg_spread, bid_quote_volume,
             ask_quote_volume, quote_imbalance_pct, dukascopy_last_ms, ashare_date,
             ashare_close, ashare_volume, ashare_open_interest,
-            dukascopy_status, ashare_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+            dukascopy_status, ashare_status, tick_pressure_pct, delta_proxy,
+            liquidity_top_price, liquidity_top_size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
             sample_day, now_iso(),
             d.get("ticks") if d.get("status") == "ok" else None,
             d.get("avg_spread") if d.get("status") == "ok" else None,
@@ -938,7 +939,8 @@ def source_history_report():
         count = conn.execute("SELECT COUNT(*) FROM source_observations").fetchone()[0]
         rows = conn.execute("""SELECT observed_at, quote_imbalance_pct, avg_spread,
             ashare_date, ashare_close, ashare_volume, ashare_open_interest,
-            dukascopy_status, ashare_status FROM source_observations
+            dukascopy_status, ashare_status, tick_pressure_pct, delta_proxy,
+            liquidity_top_price, liquidity_top_size FROM source_observations
             ORDER BY id DESC LIMIT 10""").fetchall()
     lines = ["📚 YASS MATH FLOW — سجل عينات المصادر",
              f"عدد الأيام المسجلة: {count}",
@@ -949,7 +951,10 @@ def source_history_report():
         stamp, imb, spread, day, close, vol, oi, ds, ass, pressure, delta, liq_price, liq_size = row
         im = f"{imb:+.2f}%" if imb is not None else "—"
         sp = f"{spread:.5f}" if spread is not None else "—"
-        lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | spread {sp}")
+        pr = f"{pressure:+.1f}%" if pressure is not None else "—"
+        de = f"{delta:+.3f}" if delta is not None else "—"
+        liq = f"{liq_price:.1f} ({liq_size:.3f})" if liq_price is not None and liq_size is not None else "—"
+        lines.append(f"{stamp[:16]} UTC | Dukascopy {ds} | imbalance {im} | pressure {pr} | delta proxy {de} | top liquidity {liq} | spread {sp}")
         if day:
             lines.append(f"A-Share {day} | close {close} | Volume {vol} | OI {oi}")
     lines.extend(["", "سجل بحثي وصفي فقط؛ لا يصدر إشارات ولا يغير BUY/SELL."])
@@ -973,8 +978,11 @@ def run_free_sources_job(chat_id):
                 f"الحالة: متصل | عدد التغيرات: {d['ticks']}",
                 f"متوسط السبريد: {d['avg_spread']:.5f}",
                 f"حجم عروض Bid: {d['bid_quote_volume']:.3f} | Ask: {d['ask_quote_volume']:.3f}",
-                f"اختلال حجم عروض الأسعار: {imbalance:+.2f}%" if imbalance is not None else "اختلال الحجم: غير متاح",
-                "تنبيه: هذا اختلال أحجام عروض الأسعار المتاحة، وليس دلتا صفقات منفذة أو CVD.",
+                f"اختلال عروض Bid/Ask: {imbalance:+.2f}%" if imbalance is not None else "اختلال الحجم: غير متاح",
+                f"ضغط الحركة حسب اتجاه تغيّر السعر: {d['tick_pressure_pct']:+.2f}%" if d.get("tick_pressure_pct") is not None else "ضغط الحركة: غير متاح",
+                f"دلتا تقديرية موزونة بحجم عروض الأسعار: {d['delta_proxy']:+.3f}",
+                "أعلى تجمع سيولة معروض: " + (f"السعر {d['top_liquidity_levels'][0]['price']:.1f} | الحجم {d['top_liquidity_levels'][0]['total_size']:.3f}" if d.get("top_liquidity_levels") else "غير متاح"),
+                "تنبيه: الضغط والدلتا مؤشرات تقديرية من اتجاه تغيّر السعر وأحجام عروض Bid/Ask؛ ليست صفقات منفذة أو CVD. مستويات السيولة أحجام معروضة مجمعة وليست سيولة مضمونة.",
             ])
         else:
             lines.append("الحالة: تعذر الجلب — " + str(d.get("error", "غير معروف"))[:350])
