@@ -395,9 +395,9 @@ def analyze_live(m5_bars: list[dict]) -> dict | None:
 def run_research() -> dict:
     """2025 Jan-Apr train, 2025 May-Aug forward, and independent 2026 Jan-Aug."""
     m1_2025 = fetch_m1_bid_ask(2025)
-    train_start = int(datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp())
-    forward_start = int(datetime(2025, 5, 1, tzinfo=timezone.utc).timestamp())
-    forward_end = int(datetime(2025, 9, 1, tzinfo=timezone.utc).timestamp())
+    train_start = int(datetime(2025, 1, 1, 4, 0, tzinfo=timezone.utc).timestamp())
+    forward_start = int(datetime(2025, 5, 1, 4, 0, tzinfo=timezone.utc).timestamp())
+    forward_end = int(datetime(2025, 9, 1, 4, 0, tzinfo=timezone.utc).timestamp())
     train = run_backtest(m1_2025, 2025, start_ts=train_start, end_ts=forward_start)
     forward = run_backtest(m1_2025, 2025, start_ts=forward_start, end_ts=forward_end)
     m1_2026 = fetch_m1_bid_ask(2026)
