@@ -82,7 +82,7 @@ def _liquidity_levels(bars,hs,ls):
     return levels
 
 
-def _zones(bars,bos_i,d,atr):
+def _zones(bars,bos_i,d,atr,sweep_extreme=None):
     zones=[]
     # OB: last opposing candle before displacement.
     for j in range(bos_i-1,max(0,bos_i-12),-1):
@@ -97,7 +97,7 @@ def _zones(bars,bos_i,d,atr):
         if d=="SELL" and c["high"]<a["low"]:
             zones.append({"type":"IMB","low":c["high"],"high":a["low"]})
     # FIBO golden band 0.70–0.85 of post-raid impulse.
-    origin=bars[max(0,bos_i-1)]["low"] if d=="BUY" else bars[max(0,bos_i-1)]["high"]
+    origin=sweep_extreme if sweep_extreme is not None else (bars[max(0,bos_i-1)]["low"] if d=="BUY" else bars[max(0,bos_i-1)]["high"])
     extreme=bars[bos_i]["high"] if d=="BUY" else bars[bos_i]["low"]
     leg=(extreme-origin) if d=="BUY" else (origin-extreme)
     if leg>0:
@@ -106,7 +106,7 @@ def _zones(bars,bos_i,d,atr):
         zones.append({"type":"FIBO_70_85","low":min(lo,hi),"high":max(lo,hi)})
     # Flip / breaker / mitigation proxy: prior broken swing zone retested.
     broken=bars[bos_i-1] if bos_i>0 else bars[bos_i]
-    zones.append({"type":"FZ_BB_MB_PROXY","low":broken["low"],"high":broken["high"]})
+    zones.append({"type":"FZ_PROXY","low":broken["low"],"high":broken["high"]})\n    zones.append({"type":"BB_PROXY" if d=="BUY" else "MB_PROXY","low":broken["low"],"high":broken["high"]})
     # Rejection block proxy: long wick at the retest.
     return zones
 
@@ -156,7 +156,7 @@ def analyze_adamas_context(bars,max_event_age=32):
         if broke and _strong(b,d) and b["high"]-b["low"]>=.8*atr: bos_i=j; break
     if bos_i is None: return {"side":None,"phase":"WAIT_DISPLACEMENT_BOS","diagnostics":{**diag,"bos_level":bos_level}}
     if len(bars)-1-bos_i>max_event_age: return {"side":None,"phase":"BOS_EXPIRED","diagnostics":diag}
-    zones=_zones(bars,bos_i,d,atr); post=bars[bos_i+1:]
+    zones=_zones(bars,bos_i,d,atr,sweep.get("extreme")); post=bars[bos_i+1:]
     if not post: return {"side":None,"phase":"WAIT_RETRACE","diagnostics":{**diag,"zones":zones}}
     touched=[]
     for z in zones:
@@ -179,7 +179,7 @@ def analyze_adamas_context(bars,max_event_age=32):
     evidence={"htf_mtf_ltf_alignment":htf_bias==d and mtf_bias==d and bias==d,
       "valid_inducement_vidm":True,"internal_inducement_idmt":internal is not None,
       "liquidity_sweep":True,"bos_displacement":True,"ob_or_imbalance":bool(set(touched)&{"OB","IMB"}),
-      "fibo_70_85": "FIBO_70_85" in touched,"flip_breaker_mitigation_proxy":bool(set(touched)&{"FZ_BB_MB_PROXY"}),
+      "fibo_70_85": "FIBO_70_85" in touched,"flip_zone_proxy":"FZ_PROXY" in touched,"breaker_mitigation_proxy":bool(set(touched)&{"BB_PROXY","MB_PROXY"}),
       "rejection_block_proxy":rjb_proxy,"ifc_candle_proxy":ifc_proxy,"news_candle_bcd_proxy":bcd_proxy}
     score=round(100*sum(evidence.values())/len(evidence))
     entry=cur["close"]; risk=1.2*atr
