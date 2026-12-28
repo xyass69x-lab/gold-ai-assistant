@@ -454,6 +454,7 @@ def format_signal(s):
     side = "شراء 🟢" if s["side"]=="BUY" else "بيع 🔴"
     f = s["factors"]
     return (f"🧮 {APP_NAME}\n"
+        f"استراتيجية: NY COMPRESSION BREAKOUT\n"
         f"━━━━━━━━━━━━━━\n"
         f"الأصل: XAU/USD\nالاتجاه: {side}\nالإطار: M5\n"
         f"الدخول المرجعي: {s['entry']:.3f}\nوقف الخسارة: {s['stop']:.3f}\n"
