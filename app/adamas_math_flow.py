@@ -116,6 +116,11 @@ def adamas_brain_backtest_job(chat_id):
             "تفصيل توافق الفريمات في صفقات OOS: " + " | ".join(
                 f"{k}={v}" for k, v in result.get("timeframe_alignment_counts", {}).items()
             ),
+            "اتجاه كل فريم داخل الصفقات (BUY/SELL/NEUTRAL): " + " | ".join(
+                f"{frame}[B={values.get('BUY',0)},S={values.get('SELL',0)},N={values.get('NEUTRAL',0)}]"
+                for frame, values in result.get("timeframe_bias_counts", {}).items()
+            ),
+            f"فجوات بيانات M30 داخل العينة: {result.get('m30_gap_count',0)}",
         ]
         for n, trade in enumerate(result.get("trades", []), 1):
             entry_time = datetime.fromtimestamp(trade["entry_time"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")

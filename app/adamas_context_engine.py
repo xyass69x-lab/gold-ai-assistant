@@ -82,11 +82,8 @@ def _vidm(bars,d):
         if d=="BUY":
             # Bull trend: sweep prior low without close below, then break sweep candle high.
             if b["low"]<a["low"] and b["close"]>=a["low"] and c["high"]>b["high"]: found.append(i)
-            # Any candle takes prior candle low.
-            elif b["low"]<a["low"]: found.append(i)
         else:
             if b["high"]>a["high"] and b["close"]<=a["high"] and c["low"]<b["low"]: found.append(i)
-            elif b["high"]>a["high"]: found.append(i)
     return found[-1] if found else None
 
 
@@ -166,6 +163,7 @@ def analyze_adamas_context(bars,max_event_age=32):
         if x["low"]<pl and x["close"]>pl: sweep={"direction":"BUY","index":i,"level":pl,"extreme":x["low"]}
         elif x["high"]>ph and x["close"]<ph: sweep={"direction":"SELL","index":i,"level":ph,"extreme":x["high"]}
     diag={"htf_bias":htf_bias,"mtf_bias":mtf_bias,"ltf_bias":bias,
+          "primary_structure":structure,
           "htf_bars":len(h4_bars),"mtf_bars":len(h1_bars),
           "liquidity_levels":levels,"equal_unequal_liquidity":"equal/unequal swing proxy","atr":atr}
     if not sweep: return {"side":None,"phase":"WAIT_LIQUIDITY","diagnostics":diag}
@@ -282,13 +280,21 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
         trades.append({"side":d,"entry_time":bars[ei]["timestamp"],"exit_time":bars[end]["timestamp"],
           "tp1_hit":hit,"outcome":outcome,"net_r":net,"phase":ph,"score":r["score"],
           "entry":entry,"stop":sl,"tp1":tp1,"tp2":tp2,"exit_price":simulated_exit,
-          "evidence":diag.get("evidence",{}),"timeframe_alignment":diag.get("timeframe_alignment",{})})
+          "evidence":diag.get("evidence",{}),"timeframe_alignment":diag.get("timeframe_alignment",{}),
+          "timeframe_biases":{"ltf":diag.get("ltf_bias","NEUTRAL"),
+                              "h1":diag.get("mtf_bias","NEUTRAL"),
+                              "h4":diag.get("htf_bias","NEUTRAL"),
+                              "primary":diag.get("primary_structure","NEUTRAL")}})
         i=end+1
     wins=sum(t["net_r"] for t in trades if t["net_r"]>0); losses=abs(sum(t["net_r"] for t in trades if t["net_r"]<0))
     eq=peak=dd=0
     for t in trades:
         eq+=t["net_r"]; peak=max(peak,eq); dd=max(dd,peak-eq)
     counts={}
+    timeframe_bias_counts = {
+        frame: {bias: 0 for bias in ("BUY", "SELL", "NEUTRAL")}
+        for frame in ("ltf", "h1", "h4", "primary")
+    }
     alignment_counts = {
         "ltf_matches": 0, "h1_matches": 0, "h4_matches": 0,
         "primary_structure_matches": 0, "h4_not_opposing": 0,
@@ -297,6 +303,9 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
     for t in trades:
         for k,v in t["evidence"].items(): counts[k]=counts.get(k,0)+int(bool(v))
         alignment = t.get("timeframe_alignment", {})
+        for frame, bias_value in t.get("timeframe_biases", {}).items():
+            if frame in timeframe_bias_counts and bias_value in timeframe_bias_counts[frame]:
+                timeframe_bias_counts[frame][bias_value] += 1
         for key in ("ltf_matches", "h1_matches", "h4_matches",
                     "primary_structure_matches", "h4_not_opposing", "all_three_aligned"):
             alignment_counts[key] += int(bool(alignment.get(key, False)))
@@ -310,4 +319,7 @@ def run_adamas_context_backtest(bars,cost_r=0.05,max_hold=24):
       "buy":sum(t["side"]=="BUY" for t in trades),"sell":sum(t["side"]=="SELL" for t in trades),
       "net_r":sum(t["net_r"] for t in trades),"profit_factor":wins/losses if losses else (99.0 if wins else None),
       "max_drawdown_r":dd,"evidence_pass_counts":counts,"timeframe_alignment_counts":alignment_counts,
+      "timeframe_bias_counts":timeframe_bias_counts,
+      "m30_gap_count":sum(1 for a,b in zip(bars,bars[1:]) if int(b["timestamp"])-int(a["timestamp"]) != 1800),
+      "m30_first_timestamp":bars[0]["timestamp"],"m30_last_timestamp":bars[-1]["timestamp"],
       "method":"ADAMAS 0.1 proxies; clock-aligned completed H1/H4 aggregation; 70/30 chronological OOS; next-open; SL-first; TP1 2R 50%; TP2 2.5R; cost 0.05R"}
