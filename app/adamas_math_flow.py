@@ -71,7 +71,7 @@ def adamas_backtest_job(chat_id):
         pf_text = f"{pf:.2f}" if pf is not None else "—"
         lines = [
             "🧪 YASS MATH FLOW — ADAMAS ONLY OOS",
-            f"العينة: {result['bars']} شمعة M30 | تقسيم زمني 70/30",
+            f"العينة المتاحة: {result['bars']} شمعة M30 | الهدف 20,000 | تقسيم زمني 70/30",
             "الدخول: افتتاح الشمعة التالية | SL: ATR 1.2 | TP1: 2R (50%) | TP2: 2.5R | التكلفة: 0.05R",
             f"الصفقات خارج العينة: {result['oos_trades']} | TP1 hit: {result['tp1_success']} | SL قبل TP1: {result['losses_before_tp1']}",
             f"BUY: {result['buy']} | SELL: {result['sell']}",
@@ -93,7 +93,7 @@ def adamas_backtest_job(chat_id):
 
 def adamas_brain_backtest_job(chat_id):
     try:
-        bars = core.fetch_backtest_bars()
+        bars = core.fetch_adamas_brain_bars(target_bars=20000)
         result = run_adamas_context_backtest(bars, cost_r=0.05, max_hold=24)
         pf = result["profit_factor"]
         pf_text = f"{pf:.2f}" if pf is not None else "—"
