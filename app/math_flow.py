@@ -15,7 +15,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.orderflow_sources import run_free_source_check
 from app.strategy_lab import run_three_strategy_backtest
-from app.math_flow_m5_m15 import run as run_m5_m15_backtest
+from app.math_flow_m5_m15 import run as run_m15_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
 
 load_dotenv()
@@ -981,28 +981,52 @@ def source_history_report():
     lines.extend(["", "سجل بحثي وصفي فقط؛ لا يصدر إشارات ولا يغير BUY/SELL."])
     return "\n".join(lines)
 
-def run_m5_m15_job(chat_id):
-    """Run isolated M5 and M15 OHLC proxy backtests; does not touch live signal logic."""
+def run_m15_job(chat_id):
+    """Run isolated M15-only volume-filtered research backtest."""
     try:
-        lines = ["🧪 YASS MATH FLOW — اختبار M5 / M15 | Pressure + Liquidity + Delta proxy",
-                 "الدخول من افتتاح الشمعة التالية؛ TP1=1.5R وTP2=2.5R؛ تكلفة مفترضة 0.06R.",
-                 "الضغط من موقع الإغلاق داخل الشمعة؛ السيولة من sweep لقمم/قيعان 20 شمعة؛ الدلتا تقديرية من اتجاه جسم الشمعة × حجم الشمعة إن توفر.",
-                 "الدلتا ليست صفقات منفذة أو CVD، وإذا لم يوفر المصدر Volume فلا تُستخدم كفلتر.", ""]
-        for interval, label in (("5min","M5"),("15min","M15")):
-            result = run_m5_m15_backtest(interval)
-            for section, title in (("full","العينة الكاملة"),("oos","خارج العينة (آخر 30%)")):
-                s=result[section]; pf=f"{s['pf']:.2f}" if s["pf"] is not None else "—"
-                lines.extend([f"【{label}】{title}",
-                    f"الشموع: {result['bars']} | Volume متوفر في {result['volume_bars']} شمعة",
-                    f"الصفقات: {s['trades']} | BUY {s['buy']} / SELL {s['sell']} | TP1 {s['tp1']} | خسائر SL {s['losses']}",
-                    f"صافي R: {s['net_r']:+.2f} | PF: {pf} | أقصى تراجع: {s['dd']:.2f}R", ""])
-        lines.extend(["المنهج: " + result["method"],
-            "تنبيه: اختبار OHLC proxy وليس اختباراً مبنياً على tick-by-tick delta أو دفتر أوامر تاريخي. لا يغيّر YASS PRIME AI."])
-        message="\n".join(lines)
-        send(chat_id,message[:3900])
-        if len(message)>3900: send(chat_id,message[3900:7800])
+        result = run_m15_backtest()
+        lines = [
+            "🧪 YASS MATH FLOW — اختبار M15 | Pressure + Liquidity + Delta proxy",
+            f"العينة: {result['bars']} شمعة | من {datetime.fromtimestamp(result['first'], timezone.utc):%Y-%m-%d} إلى {datetime.fromtimestamp(result['last'], timezone.utc):%Y-%m-%d} UTC",
+            f"فلتر الدلتا: {result['delta_filter']}",
+            "ملاحظة: الحجم من شموع Dukascopy؛ الدلتا اتجاهية تقديرية من جسم الشمعة × الحجم النسبي، وليست صفقات منفذة أو CVD.",
+            "الدخول من افتتاح الشمعة التالية؛ TP1=1.5R وTP2=2.5R؛ تكلفة 0.06R؛ لا توجد صفقات متداخلة.",
+            ""
+        ]
+        sections = [
+            ("full", "العينة الكاملة", "full_buy", "full_sell"),
+            ("oos", "خارج العينة — آخر 30%", "oos_buy", "oos_sell"),
+        ]
+        for key, title, buy_key, sell_key in sections:
+            s = result[key]
+            pf = f"{s['pf']:.2f}" if s["pf"] is not None else "—"
+            wr = f"{s['win_rate']:.1f}%" if s["win_rate"] is not None else "—"
+            lines.extend([
+                f"【{title}】",
+                f"الصفقات {s['trades']} | رابحة {s['wins']} | خاسرة {s['losses']} | Win rate {wr}",
+                f"صافي {s['net_r']:+.2f}R | PF {pf} | DD {s['dd']:.2f}R | TP1 {s['tp1']} | TP2 {s['tp2']} | SL {s['sl']} | BE {s['be']}",
+                f"إجمالي الربح {s['gross_profit_r']:.2f}R | إجمالي الخسارة {s['gross_loss_r']:.2f}R | متوسط الرابحة {s['avg_win_r']:.2f}R | متوسط الخاسرة {s['avg_loss_r']:.2f}R",
+            ])
+            for side_key, side_label in ((buy_key, "BUY"), (sell_key, "SELL")):
+                q = result[side_key]
+                qpf = f"{q['pf']:.2f}" if q["pf"] is not None else "—"
+                lines.append(
+                    f"{side_label}: {q['trades']} صفقة | رابحة {q['wins']} / خاسرة {q['losses']} | "
+                    f"صافي {q['net_r']:+.2f}R | PF {qpf} | DD {q['dd']:.2f}R"
+                )
+            lines.append("")
+        lines.extend([
+            "المنهج: " + result["method"],
+            "هذا اختبار بحثي تاريخي؛ لا يغيّر YASS PRIME AI ولا يثبت ربحاً مستقبلياً."
+        ])
+        message = "\n".join(lines)
+        if len(message) <= 3900:
+            send(chat_id, message)
+        else:
+            send(chat_id, message[:3900])
+            send(chat_id, message[3900:7800])
     except Exception as exc:
-        send(chat_id,"تعذر إكمال اختبار M5/M15: "+str(exc)[:300])
+        send(chat_id, "تعذر إكمال اختبار M15: " + str(exc)[:300])
 
 
 def run_free_sources_job(chat_id):
@@ -1191,7 +1215,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
             "/signal — آخر فرصة\n/math — عوامل التحليل الرياضي\n"
             "/results — ملخص الإشارات المسجلة\n/history — آخر الإشارات\n"
             "/backtest — اختبار تاريخي مبدئي للمعادلات\n"
-            "/m5m15 — اختبار M5 وM15 للضغط والسيولة والدلتا التقديرية\n"
+            "/m15 — اختبار M15 فقط مع فلتر الحجم/الدلتا التقديرية\n"
             "/lab2 — تجارب المرحلة الثانية (فلاتر/وقف/أهداف)\n"
             "/sources_test — فحص Dukascopy وA-Share المجانية\n"
             "/sources_history — عرض سجل عينات المصادر\n"
@@ -1253,9 +1277,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
         with closing(db()) as conn:
             rows = conn.execute("SELECT side,entry,stop,tp1,tp2,score,created_at FROM signals ORDER BY id DESC LIMIT 10").fetchall()
         reply = "📚 آخر الإشارات:\n" + ("\n".join(f"{i+1}) {r[0]} | دخول {r[1]:.3f} | SL {r[2]:.3f} | TP1 {r[3]:.3f} | TP2 {r[4]:.3f} | {r[5]}/100" for i,r in enumerate(rows)) if rows else "لا توجد إشارات بعد.")
-    elif cmd == "/m5m15":
-        background_tasks.add_task(run_m5_m15_job, chat_id)
-        reply = "بدأ اختبار M5 وM15 للضغط والسيولة والدلتا التقديرية 🧪\\nسأرسل النتائج الكاملة وOOS عند اكتماله."
+    elif cmd == "/m15":
+        background_tasks.add_task(run_m15_job, chat_id)
+        reply = "بدأ اختبار M15 فقط مع فلتر الحجم/الدلتا التقديرية 🧪\\nسأرسل نتائج الربح والخسارة وBUY/SELL للعينة الكاملة وخارج العينة."
     elif cmd == "/backtest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
