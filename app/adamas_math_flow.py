@@ -120,9 +120,13 @@ for route in core.app.routes:
                 message = update.get("message") or {}
                 chat_id = str((message.get("chat") or {}).get("id", ""))
                 command = str(message.get("text", "")).strip().split()
-                if chat_id and command and command[0].split("@")[0].lower() == "/backtest":
+                cmd = command[0].split("@")[0].lower() if command else ""
+                if chat_id and cmd == "/backtest":
                     background_tasks.add_task(adamas_backtest_job, chat_id)
                     core.send(chat_id, "بدأ اختبار ADAMAS + Pivot خارج العينة 🧪 سأرسل النتائج هنا عند اكتماله.")
+                    return {"ok": True}
+                if chat_id and cmd == "/help":
+                    core.send(chat_id, "🧮 YASS MATH FLOW — ADAMAS + PIVOT\n/start ربط البوت\n/status حالة المحرك\n/signal آخر إشارة\n/math تفاصيل الشروط\n/results ملخص الإشارات\n/history آخر الإشارات\n/backtest اختبار ADAMAS خارج العينة\n/testalert اختبار التنبيه\nالإشارات تحليلية للذهب XAU/USD على M30، والتنفيذ يدوي.")
                     return {"ok": True}
             except Exception:
                 pass
