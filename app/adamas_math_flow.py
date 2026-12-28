@@ -110,7 +110,7 @@ def adamas_brain_backtest_job(chat_id):
             f"صافي R: {result['net_r']:+.2f} | PF: {pf_text} | Max DD: {result['max_drawdown_r']:.2f}R",
             f"شموع OOS المفحوصة: {result['oos_candles_evaluated']}",
             "توزيع مراحل المحرك: " + phase_text,
-            "عدد تحقق الأدلة في صفقات OOS: " + Object.entries(result.get("evidence_pass_counts", {})).map(([k,v]) => k + "=" + v).join(" | "),
+            "عدد تحقق الأدلة في صفقات OOS: " + " | ".join(f"{k}={v}" for k, v in result.get("evidence_pass_counts", {}).items()),
             "هذه نتيجة بحثية مستقلة وليست إشارات حية. التحليل مبني على OHLC proxies ولا يثبت تدفقاً مؤسسياً فعلياً أو أوامر بنكية. لا تعتمد قبل مراجعة العينة والنتائج.",
         ]
         core.send(chat_id, "\n".join(lines))
