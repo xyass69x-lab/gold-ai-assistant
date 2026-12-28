@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
 from app.strategy_lab import run_three_strategy_backtest
+from app.amd_ifvg_strategy import analyze as amd_ifvg_analyze, run_backtest as run_amd_ifvg_backtest
 
 load_dotenv()
 
@@ -660,8 +661,8 @@ def run_backtest(bars, horizon=24, min_score=None, enhanced_confirmation=False, 
 
 
 def analyze(bars, min_score=None, enhanced_confirmation=False):
-    """Single live decision path: integrated quantitative engine."""
-    return quant_analyze(bars, min_score=MIN_SCORE if min_score is None else int(min_score))
+    """Isolated research branch: AMD + IFVG is the only active signal strategy."""
+    return amd_ifvg_analyze(bars)
 
 
 def evaluate_once():
