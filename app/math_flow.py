@@ -759,41 +759,34 @@ def api_status():
 def run_backtest_job(chat_id):
     try:
         history_bars = fetch_backtest_bars()
-        results = run_three_strategy_backtest(history_bars, cost_r=0.05)
-        def pf_fmt(x):
+        results = run_amd_ifvg_backtest(history_bars, config={"cost_r": 0.05})
+        def fmt_pf(x):
             return f"{x:.2f}" if x is not None else "—"
-        def wr_fmt(x):
+        def fmt_pct(x):
             return f"{x:.1f}%" if x is not None else "—"
         lines = [
-            "🧪 YASS MATH FLOW — مختبر 3 استراتيجيات مستقلة / XAUUSD M30",
-            f"العينة: {len(history_bars)} شمعة مغلقة | الدخول من افتتاح الشمعة التالية",
-            "كل استراتيجية لها قواعدها ومحركها ونتائجها المنفصلة:",
-            ""
+            "🧪 YASS MATH FLOW — AMD + IFVG ONLY / XAUUSD M30",
+            f"العينة: {len(history_bars)} شمعة M30 مغلقة",
+            "الترتيب الإلزامي: Accumulation → Manipulation → IFVG → Retest → Distribution",
+            "الدخول من افتتاح الشمعة التالية بعد اكتمال التوزيع.",
+            "",
         ]
-        for key in ("vwap_ema", "structural", "asian"):
+        for key, label in (("full", "كامل العينة"), ("train", "تدريب 70%"), ("out_of_sample", "خارج العينة 30%")):
             item = results[key]
-            full, train, oos = item["full"], item["train"], item["out_of_sample"]
             lines.extend([
-                f"{full['mark']} {full['name']}",
-                f"كامل العينة: {full['trades']} صفقة | BUY {full['buy']} / SELL {full['sell']} | نجاح {wr_fmt(full['win_rate'])}",
-                f"الصافي {full['net_r']:+.2f}R | PF {pf_fmt(full['profit_factor'])} | DD {full['max_drawdown_r']:.2f}R",
-                f"TP2 {full['tp2']} | SL {full['stop']} | تعادل {full['breakeven']} | خروج زمني {full['time']}",
-                f"تدريب 70%: {train['trades']} صفقة | {train['net_r']:+.2f}R | PF {pf_fmt(train['profit_factor'])}",
-                f"خارج العينة 30%: {oos['trades']} صفقة | {oos['net_r']:+.2f}R | PF {pf_fmt(oos['profit_factor'])} | DD {oos['max_drawdown_r']:.2f}R",
-                ""
+                f"{label}: {item['trades']} صفقة | BUY {item['buy']} / SELL {item['sell']}",
+                f"TP1 تحقق: {item['tp1_hits']} ({fmt_pct(item['tp1_success_pct'])})",
+                f"Net {item['net_r']:+.2f}R | PF {fmt_pf(item['profit_factor'])} | DD {item['max_drawdown_r']:.2f}R",
+                "",
             ])
         lines.extend([
-            "قواعد النماذج:",
-            "🔵 VWAP + EMA: استعادة/عبور VWAP اليومي مع توافق EMA20/EMA50 وإغلاق اتجاهي.",
-            "🟠 Structural Breakout: كسر نطاق 20 شمعة ثم إعادة اختبار مستوى الكسر والإغلاق في اتجاهه.",
-            "🟣 Asian Range: اختراق نطاق آسيا 00:00–06:59 UTC خلال 07:00–12:59 UTC.",
-            "",
-            "التكلفة المفترضة 0.05R لكل صفقة. TP1 عند 1.5R ثم حماية التعادل؛ TP2 عند 2.5R.",
-            "ملاحظة: VWAP يستخدم حجم المصدر إن توفر، وإلا يستخدم متوسط السعر النموذجي للجلسة كبديل تقريبي. النتائج محاكاة OHLC وليست ضماناً، ولا تشمل السبريد التاريخي أو الانزلاق أو الأخبار."
+            "التكلفة المفترضة: 0.05R لكل صفقة. TP1 عند 1.5R (50%)، TP2 عند 2.5R (50%)، والوقف يتحول للتعادل بعد TP1.",
+            "عند لمس الوقف والهدف في الشمعة نفسها تُحسب أولوية الوقف. بيانات OHLC لا تثبت تدفقاً مؤسسياً أو دفتر أوامر حقيقياً.",
+            "هذه نتائج محاكاة بحثية وليست ضماناً أو توصية تداول.",
         ])
         reply = "\n".join(lines)
     except Exception as e:
-        reply = "تعذر إكمال اختبار الاستراتيجيات الثلاث: " + str(e)[:180]
+        reply = "تعذر إكمال اختبار AMD + IFVG: " + str(e)[:180]
     try:
         send(chat_id, reply)
     except Exception:
