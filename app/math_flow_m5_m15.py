@@ -1,176 +1,200 @@
-"""M5/M15 OHLC proxy backtest for YASS MATH FLOW research only.
-Pressure, liquidity sweep and signed-volume proxy are candle-derived; not true tape delta/CVD.
+"""M15-only YASS MATH FLOW research backtest with Dukascopy candle volume.
+Signed candle-volume is a directional volume proxy, not aggressor delta/CVD.
 """
 from __future__ import annotations
-import os, time
-from datetime import datetime
-import requests
 
-API_URL = "https://api.twelvedata.com/time_series"
-KEY = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+import csv
+import datetime as dt
+import subprocess
+import tempfile
+from pathlib import Path
+
 MIN_BARS = 220
+LOOKBACK = 20
+RELATIVE_VOLUME_MIN = 1.0
+COST_R = 0.06
+HORIZON = 36
 
-def _ts(value):
-    return int(datetime.fromisoformat(str(value).replace("Z","+00:00")).timestamp())
 
-def fetch_bars(interval):
-    if not KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط")
-    params={"symbol":"XAU/USD","interval":interval,
-        "outputsize":5000,"timezone":"UTC","apikey":KEY}
-    last_error = None
-    # Retry brief upstream disconnects/rate limits; this is research-only and
-    # must fail clearly rather than returning partial or fabricated candles.
-    for attempt in range(4):
+def fetch_m15_bars(days: int = 100) -> list[dict]:
+    """Fetch synchronized XAUUSD M15 OHLC + volume from Dukascopy."""
+    if not 60 <= days <= 120:
+        raise ValueError("نطاق بيانات M15 يجب أن يكون بين 60 و120 يوماً")
+    end = dt.datetime.now(dt.timezone.utc).date()
+    start = end - dt.timedelta(days=days)
+    with tempfile.TemporaryDirectory(prefix="yass_m15_") as tmp:
+        cmd = [
+            "dukascopy-node", "-i", "xauusd", "-from", start.isoformat(),
+            "-to", end.isoformat(), "-t", "m15", "-f", "csv", "-v",
+            "-vu", "units", "--directory", tmp, "--file-name", "xauusd_m15",
+            "--batch-size", "3", "--batch-pause", "1200", "--retries", "3",
+        ]
         try:
-            r = requests.get(API_URL, params=params, timeout=(10, 90))
-            if r.status_code == 429:
-                last_error = RuntimeError("Twelve Data rate limit (429) أثناء جلب "+interval)
-                if attempt < 3:
-                    time.sleep(5 * (attempt + 1))
-                    continue
-                raise last_error
-            r.raise_for_status()
-            payload = r.json()
-            break
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
-            last_error = exc
-            if attempt < 3:
-                time.sleep(2 ** (attempt + 1))
-                continue
-            raise RuntimeError(f"انقطع الاتصال بمصدر Twelve Data أثناء جلب {interval} بعد 4 محاولات: {exc}") from exc
-    else:
-        raise RuntimeError(f"تعذر جلب بيانات {interval}: {last_error}")
-    if payload.get("status")=="error" or "values" not in payload:
-        raise RuntimeError("Twelve Data "+interval+": "+str(payload.get("message","لا توجد بيانات"))[:180])
-    seconds=300 if interval=="5min" else 900
-    now=int(time.time()); out=[]
-    for x in payload["values"]:
-        try:
-            o,h,l,c=[float(x[k]) for k in ("open","high","low","close")]
-            ts=_ts(x["datetime"])
-            if min(o,h,l,c)<=0 or h<max(o,l,c) or l>min(o,h,c) or ts+seconds>now: continue
-            b={"timestamp":ts,"open":o,"high":h,"low":l,"close":c}
-            if x.get("volume") not in (None,"","null"):
-                v=float(x["volume"])
-                if v>=0: b["volume"]=v
-            out.append(b)
-        except (KeyError,TypeError,ValueError): continue
-    out=sorted({b["timestamp"]:b for b in out}.values(),key=lambda z:z["timestamp"])
-    if len(out)<MIN_BARS+2:
-        raise RuntimeError(f"عينة {interval} غير كافية: {len(out)} شمعة مغلقة")
-    return out
+            run = subprocess.run(cmd, capture_output=True, text=True,
+                                 timeout=240, check=False)
+        except FileNotFoundError as exc:
+            raise RuntimeError("أداة Dukascopy غير مثبتة في بيئة التشغيل") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("انتهت مهلة تنزيل شموع M15 من Dukascopy") from exc
+        if run.returncode != 0:
+            detail = (run.stderr or run.stdout or "فشل التنزيل")[-500:]
+            raise RuntimeError("Dukascopy M15: " + detail)
+        files = sorted(Path(tmp).glob("*.csv"))
+        if not files:
+            raise RuntimeError("Dukascopy لم يرجع ملف M15 CSV")
+        out = []
+        for path in files:
+            with path.open(newline="", encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    try:
+                        ts = int(float(row["timestamp"])) // 1000
+                        o, h, l, c, v = [float(row[k]) for k in
+                            ("open", "high", "low", "close", "volume")]
+                        if min(o, h, l, c) <= 0 or v <= 0 or h < max(o, l, c) or l > min(o, h, c):
+                            continue
+                        # Dukascopy timestamps mark candle open; exclude a still-forming candle.
+                        if ts + 900 > int(dt.datetime.now(dt.timezone.utc).timestamp()):
+                            continue
+                        out.append({"timestamp": ts, "open": o, "high": h,
+                                    "low": l, "close": c, "volume": v})
+                    except (KeyError, TypeError, ValueError):
+                        continue
+        bars = sorted({b["timestamp"]: b for b in out}.values(),
+                      key=lambda x: x["timestamp"])
+        if len(bars) < MIN_BARS + 2:
+            raise RuntimeError(f"بيانات M15 غير كافية: {len(bars)} شمعة بحجم صالح")
+        return bars
 
-def _atr(bars, i, period=14):
-    vals=[]
-    for j in range(max(1,i-period+1),i+1):
-        p=bars[j-1]["close"]; b=bars[j]
-        vals.append(max(b["high"]-b["low"],abs(b["high"]-p),abs(b["low"]-p)))
-    return sum(vals)/len(vals) if vals else 0
 
-def _simulate(bars, entry_i, side, entry, risk, horizon=36, cost_r=.06):
-    stop=entry-risk if side=="BUY" else entry+risk
-    tp1=entry+(1.5*risk if side=="BUY" else -1.5*risk)
-    tp2=entry+(2.5*risk if side=="BUY" else -2.5*risk)
-    partial=False; end=min(len(bars)-1,entry_i+horizon)
-    for j in range(entry_i,end+1):
-        b=bars[j]
-        sl=(b["low"]<= (entry if partial else stop)) if side=="BUY" else (b["high"]>= (entry if partial else stop))
-        one=(b["high"]>=tp1) if side=="BUY" else (b["low"]<=tp1)
-        two=(b["high"]>=tp2) if side=="BUY" else (b["low"]<=tp2)
-        # Conservative collision rule: stop takes priority if both are touched in one OHLC candle.
-        if sl: return ((.75 if partial else -1.0)-cost_r,j,"BE" if partial else "SL",partial)
-        if two: return 2.0-cost_r,j,"TP2",True
-        if one: partial=True
-    b=bars[end]
-    move=((b["close"]-entry)/risk) if side=="BUY" else ((entry-b["close"])/risk)
-    return ((.75+.5*move) if partial else move)-cost_r,end,"TIME",partial
+def _atr(bars: list[dict], i: int, period: int = 14) -> float:
+    values = []
+    for j in range(max(1, i - period + 1), i + 1):
+        prev = bars[j - 1]["close"]
+        b = bars[j]
+        values.append(max(b["high"] - b["low"],
+                          abs(b["high"] - prev), abs(b["low"] - prev)))
+    return sum(values) / len(values) if values else 0.0
+
+
+def _simulate(bars, entry_i, side, entry, risk):
+    stop = entry - risk if side == "BUY" else entry + risk
+    tp1 = entry + (1.5 * risk if side == "BUY" else -1.5 * risk)
+    tp2 = entry + (2.5 * risk if side == "BUY" else -2.5 * risk)
+    partial = False
+    end = min(len(bars) - 1, entry_i + HORIZON)
+    for j in range(entry_i, end + 1):
+        b = bars[j]
+        stopped = (b["low"] <= (entry if partial else stop)) if side == "BUY" else (b["high"] >= (entry if partial else stop))
+        hit1 = b["high"] >= tp1 if side == "BUY" else b["low"] <= tp1
+        hit2 = b["high"] >= tp2 if side == "BUY" else b["low"] <= tp2
+        if stopped:
+            return ((0.75 if partial else -1.0) - COST_R, j, "BE" if partial else "SL", partial)
+        if hit2:
+            return 2.0 - COST_R, j, "TP2", True
+        if hit1:
+            partial = True
+    last = bars[end]
+    move = (last["close"] - entry) / risk if side == "BUY" else (entry - last["close"]) / risk
+    return ((0.75 + 0.5 * move) if partial else move) - COST_R, end, "TIME", partial
+
 
 def _stats(rows):
-    rs=[x["r"] for x in rows]; gp=sum(x for x in rs if x>0); gl=abs(sum(x for x in rs if x<0))
-    eq=peak=dd=0.0
-    for x in rs:
-        eq+=x; peak=max(peak,eq); dd=max(dd,peak-eq)
-    wins=sum(x["tp1"] for x in rows)
-    return {"trades":len(rows),"buy":sum(x["side"]=="BUY" for x in rows),
-      "sell":sum(x["side"]=="SELL" for x in rows),"tp1":wins,
-      "losses":sum(x["exit"]=="SL" and not x["tp1"] for x in rows),
-      "net_r":sum(rs),"pf":gp/gl if gl else (99.0 if gp else None),"dd":dd}
+    rs = [r["r"] for r in rows]
+    gross_profit = sum(x for x in rs if x > 0)
+    gross_loss = abs(sum(x for x in rs if x < 0))
+    equity = peak = drawdown = 0.0
+    for value in rs:
+        equity += value
+        peak = max(peak, equity)
+        drawdown = max(drawdown, peak - equity)
+    wins = sum(x > 0 for x in rs)
+    losses = sum(x < 0 for x in rs)
+    return {
+        "trades": len(rows), "wins": wins, "losses": losses,
+        "win_rate": wins / len(rows) * 100 if rows else None,
+        "buy": sum(r["side"] == "BUY" for r in rows),
+        "sell": sum(r["side"] == "SELL" for r in rows),
+        "tp1": sum(r["tp1"] for r in rows),
+        "tp2": sum(r["exit"] == "TP2" for r in rows),
+        "sl": sum(r["exit"] == "SL" for r in rows),
+        "be": sum(r["exit"] == "BE" for r in rows),
+        "time": sum(r["exit"] == "TIME" for r in rows),
+        "net_r": sum(rs), "gross_profit_r": gross_profit,
+        "gross_loss_r": gross_loss,
+        "pf": gross_profit / gross_loss if gross_loss else (99.0 if gross_profit else None),
+        "dd": drawdown,
+        "avg_win_r": gross_profit / wins if wins else 0.0,
+        "avg_loss_r": gross_loss / losses if losses else 0.0,
+    }
 
-def run(interval):
-    bars=fetch_bars(interval); rows=[]; signals=0
-    # Signals are formed only from completed candles; enter at the next candle open.
-    for i in range(MIN_BARS,len(bars)-1):
-        b=bars[i]; prior=bars[i-20:i]; a=_atr(bars,i)
-        if a<=0: continue
-        rng=max(1e-9,b["high"]-b["low"])
-        pressure=2*((b["close"]-b["low"])/rng)-1
-        prev_hi=max(x["high"] for x in prior); prev_lo=min(x["low"] for x in prior)
-        sweep_low=b["low"]<prev_lo and b["close"]>prev_lo
-        sweep_high=b["high"]>prev_hi and b["close"]<prev_hi
-        vol=b.get("volume")
-        vol_hist=[x.get("volume") for x in bars[max(0,i-20):i] if x.get("volume") is not None and x.get("volume")>0]
-        # Delta proxy: candle direction weighted by reported candle volume where available.
-        delta=None
-        if vol is not None and vol>0 and vol_hist:
-            delta=((b["close"]-b["open"])/rng)*vol/(sum(vol_hist)/len(vol_hist))
-        side=None
-        if sweep_low and pressure>=.25 and b["close"]>b["open"] and (delta is None or delta>0): side="BUY"
-        elif sweep_high and pressure<=-.25 and b["close"]<b["open"] and (delta is None or delta<0): side="SELL"
-        if not side: continue
-        signals+=1
-        entry_i=i+1; entry=bars[entry_i]["open"]
-        swing=min(x["low"] for x in bars[i-5:i+1]) if side=="BUY" else max(x["high"] for x in bars[i-5:i+1])
-        risk=max(1.2*a, entry-swing+.1*a if side=="BUY" else swing-entry+.1*a)
-        if risk>3*a: continue
-        net,exit_i,outcome,tp1=_simulate(bars,entry_i,side,entry,risk)
-        rows.append({"r":net,"side":side,"exit":outcome,"tp1":tp1})
-        # no overlapping positions
-        # skip forward is handled by the outer loop's signal suppression below
-        for k in range(i+1,min(len(bars)-1,exit_i+1)):
-            # mark future indices as unavailable for new entries
-            pass
-    stats=_stats(rows)
-    split=int(len(bars)*.7)
-    # Re-run on chronological partitions to avoid training/OOS mixing.
-    full=stats
-    oos_rows=[]
-    # independent OOS walk, with its own position lock
-    i=max(MIN_BARS,split)
-    while i<len(bars)-1:
-        b=bars[i]; prior=bars[i-20:i]; a=_atr(bars,i)
-        if a<=0: i+=1; continue
-        rng=max(1e-9,b["high"]-b["low"]); pressure=2*((b["close"]-b["low"])/rng)-1
-        hi=max(x["high"] for x in prior); lo=min(x["low"] for x in prior)
-        sweep_l=b["low"]<lo and b["close"]>lo; sweep_h=b["high"]>hi and b["close"]<hi
-        vol=b.get("volume"); vh=[x.get("volume") for x in bars[max(0,i-20):i] if x.get("volume") is not None and x.get("volume")>0]
-        delta=((b["close"]-b["open"])/rng)*vol/(sum(vh)/len(vh)) if vol and vol>0 and vh else None
-        side="BUY" if sweep_l and pressure>=.25 and b["close"]>b["open"] and (delta is None or delta>0) else ("SELL" if sweep_h and pressure<=-.25 and b["close"]<b["open"] and (delta is None or delta<0) else None)
-        if not side: i+=1; continue
-        entry_i=i+1; entry=bars[entry_i]["open"]
-        swing=min(x["low"] for x in bars[i-5:i+1]) if side=="BUY" else max(x["high"] for x in bars[i-5:i+1])
-        risk=max(1.2*a,entry-swing+.1*a if side=="BUY" else swing-entry+.1*a)
-        if risk>3*a: i+=1; continue
-        net,exit_i,outcome,tp1=_simulate(bars,entry_i,side,entry,risk)
-        oos_rows.append({"r":net,"side":side,"exit":outcome,"tp1":tp1}); i=exit_i+1
-    # full sample rebuilt with non-overlapping trades
-    rows=[]; i=MIN_BARS
-    while i<len(bars)-1:
-        b=bars[i]; prior=bars[i-20:i]; a=_atr(bars,i)
-        if a<=0: i+=1; continue
-        rng=max(1e-9,b["high"]-b["low"]); pressure=2*((b["close"]-b["low"])/rng)-1
-        hi=max(x["high"] for x in prior); lo=min(x["low"] for x in prior)
-        sl=b["low"]<lo and b["close"]>lo; sh=b["high"]>hi and b["close"]<hi
-        vol=b.get("volume"); vh=[x.get("volume") for x in bars[max(0,i-20):i] if x.get("volume") is not None and x.get("volume")>0]
-        delta=((b["close"]-b["open"])/rng)*vol/(sum(vh)/len(vh)) if vol and vol>0 and vh else None
-        side="BUY" if sl and pressure>=.25 and b["close"]>b["open"] and (delta is None or delta>0) else ("SELL" if sh and pressure<=-.25 and b["close"]<b["open"] and (delta is None or delta<0) else None)
-        if not side: i+=1; continue
-        entry_i=i+1; entry=bars[entry_i]["open"]; swing=min(x["low"] for x in bars[i-5:i+1]) if side=="BUY" else max(x["high"] for x in bars[i-5:i+1])
-        risk=max(1.2*a,entry-swing+.1*a if side=="BUY" else swing-entry+.1*a)
-        if risk>3*a: i+=1; continue
-        net,exit_i,outcome,tp1=_simulate(bars,entry_i,side,entry,risk)
-        rows.append({"r":net,"side":side,"exit":outcome,"tp1":tp1}); i=exit_i+1
-    return {"interval":interval,"bars":len(bars),"first":bars[0]["timestamp"],"last":bars[-1]["timestamp"],
-      "full":_stats(rows),"oos":_stats(oos_rows),"volume_bars":sum(1 for x in bars if x.get("volume") is not None),
-      "delta_label":"signed candle-volume proxy where volume exists; otherwise not available (not executed delta/CVD)",
-      "method":"pressure=close location; liquidity=sweep of prior 20-bar high/low; delta=body-direction x reported candle volume (if present); next-open entry; SL prioritized on same-bar collision; 1.5R TP1 / 2.5R TP2; 0.06R cost"}
+
+def _signal(bars, i):
+    b = bars[i]
+    prior = bars[i - LOOKBACK:i]
+    atr = _atr(bars, i)
+    if atr <= 0:
+        return None
+    candle_range = max(1e-9, b["high"] - b["low"])
+    pressure = 2 * ((b["close"] - b["low"]) / candle_range) - 1
+    prev_high = max(x["high"] for x in prior)
+    prev_low = min(x["low"] for x in prior)
+    sweep_low = b["low"] < prev_low and b["close"] > prev_low
+    sweep_high = b["high"] > prev_high and b["close"] < prev_high
+    avg_volume = sum(x["volume"] for x in prior) / len(prior)
+    relative_volume = b["volume"] / avg_volume if avg_volume > 0 else 0.0
+    # Directional candle-volume proxy; it is not aggressor-side executed delta.
+    signed_delta = ((b["close"] - b["open"]) / candle_range) * relative_volume
+    side = None
+    if (sweep_low and pressure >= 0.25 and b["close"] > b["open"]
+            and signed_delta >= RELATIVE_VOLUME_MIN):
+        side = "BUY"
+    elif (sweep_high and pressure <= -0.25 and b["close"] < b["open"]
+            and signed_delta <= -RELATIVE_VOLUME_MIN):
+        side = "SELL"
+    if not side:
+        return None
+    entry = bars[i + 1]["open"]
+    swing = min(x["low"] for x in bars[i - 5:i + 1]) if side == "BUY" else max(x["high"] for x in bars[i - 5:i + 1])
+    risk = max(1.2 * atr, entry - swing + 0.1 * atr if side == "BUY" else swing - entry + 0.1 * atr)
+    if risk > 3 * atr:
+        return None
+    return {"side": side, "entry": entry, "risk": risk,
+            "relative_volume": relative_volume, "signed_delta": signed_delta}
+
+
+def _walk(bars, start, stop):
+    rows = []
+    i = max(MIN_BARS, start)
+    stop = min(stop, len(bars) - 1)
+    while i < stop:
+        signal = _signal(bars, i)
+        if not signal:
+            i += 1
+            continue
+        entry_i = i + 1
+        net, exit_i, outcome, tp1 = _simulate(
+            bars, entry_i, signal["side"], signal["entry"], signal["risk"])
+        rows.append({"r": net, "side": signal["side"], "exit": outcome,
+                     "tp1": tp1, "relative_volume": signal["relative_volume"],
+                     "signed_delta": signal["signed_delta"]})
+        i = exit_i + 1
+    return rows
+
+
+def run():
+    bars = fetch_m15_bars()
+    split = int(len(bars) * 0.7)
+    full_rows = _walk(bars, MIN_BARS, len(bars) - 1)
+    oos_rows = _walk(bars, split, len(bars) - 1)
+    return {
+        "interval": "M15", "bars": len(bars),
+        "first": bars[0]["timestamp"], "last": bars[-1]["timestamp"],
+        "volume_bars": len(bars), "full": _stats(full_rows),
+        "oos": _stats(oos_rows),
+        "full_buy": _stats([r for r in full_rows if r["side"] == "BUY"]),
+        "full_sell": _stats([r for r in full_rows if r["side"] == "SELL"]),
+        "oos_buy": _stats([r for r in oos_rows if r["side"] == "BUY"]),
+        "oos_sell": _stats([r for r in oos_rows if r["side"] == "SELL"]),
+        "delta_filter": f"signed candle body / range × relative Dukascopy candle volume; require |score| >= {RELATIVE_VOLUME_MIN:.2f}",
+        "method": "Dukascopy XAUUSD M15 OHLC + candle volume; signed candle-volume proxy (not aggressor delta/CVD); pressure=close location; sweep of prior 20-bar high/low; next-open entry; SL prioritized on same-bar collision; TP1=1.5R/TP2=2.5R; 0.06R cost; no overlapping trades."
+    }
