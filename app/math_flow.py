@@ -19,6 +19,7 @@ from app.math_flow_m5_m15 import run as run_m15_backtest
 from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
 from app.ny_compression import fetch_live_m5_bars, analyze_live as analyze_ny_live, run_research as run_ny_research
 from app.fib_supply_demand import run_fib_supply_demand_backtest
+from app.amd_ifvg_strategy import run_backtest as run_amd_ifvg_backtest
 
 load_dotenv()
 
@@ -839,6 +840,7 @@ async def setup_telegram():
         {"command":"history","description":"آخر الإشارات"},
         {"command":"backtest","description":"اختبار NY Compression Breakout التاريخي"},
         {"command":"fib_backtest","description":"🧪 FIB TEST — Fibonacci + Supply/Demand"},
+        {"command":"amd_ifvg","description":"🧪 AMD–IFVG TEST — Accumulation/Manipulation/Distribution"},
         {"command":"lab2","description":"تجارب المرحلة الثانية للفلاتر والوقف والأهداف"},
         {"command":"testalert","description":"اختبار وصول التنبيه"},
     ]
@@ -1342,6 +1344,53 @@ def run_fib_supply_demand_job(chat_id):
             pass
 
 
+def run_amd_ifvg_job(chat_id):
+    """Run isolated AMD + IFVG research backtest; never feeds the live signal engine."""
+    try:
+        bars = fetch_backtest_bars()
+        result = run_amd_ifvg_backtest(bars, config={"cost_r": 0.05})
+        def fmt(section):
+            pf = section["profit_factor"]
+            pf_text = f"{pf:.2f}" if pf is not None and pf != float("inf") else ("∞" if pf == float("inf") else "—")
+            return (
+                f"{section['trades']} صفقة | TP1 {section['tp1_hits']} | "
+                f"صافي {section['net_r']:+.2f}R | PF {pf_text} | "
+                f"DD {section['max_drawdown_r']:.2f}R | "
+                f"BUY {section['buy']} / SELL {section['sell']}"
+            )
+        full = result["full"]
+        train = result["train"]
+        oos = result["out_of_sample"]
+        lines = [
+            "🧪 AMD–IFVG TEST — YASS MATH FLOW",
+            "Accumulation → Manipulation → IFVG inversion → Retest → Distribution | XAU/USD M30",
+            f"العينة: {len(bars)} شمعة مغلقة | تقسيم زمني 70% تدريب / 30% اختبار مستقل",
+            f"التكلفة المفترضة: {result['cost_r']:.2f}R | TP1 {1.5:.1f}R (50%) ثم التعادل | TP2 {2.5:.1f}R",
+            "القواعد: نطاق تجميع 12 شمعة مضغوط ≤2.5 ATR؛ سحب سيولة وإغلاق عائد داخل النطاق؛ FVG معكوسة؛ إغلاق اختراق ثم إعادة اختبار؛ شمعة توزيع تأكيدية.",
+            "الدخول بافتتاح الشمعة التالية بعد اكتمال المراحل؛ وقف خلف ذيل سحب السيولة بهامش 0.20 ATR؛ أفق الصفقة 24 شمعة.",
+            "",
+            "النتائج:",
+            "كامل العينة: " + fmt(full),
+            "التدريب 70%: " + fmt(train),
+            "خارج العينة 30%: " + fmt(oos),
+            "",
+            "BUY كامل العينة: " + fmt(result["by_side"]["BUY"]),
+            "SELL كامل العينة: " + fmt(result["by_side"]["SELL"]),
+            "",
+            "ملاحظات المنهجية:",
+            "• كل الشموع مغلقة؛ لا تُستخدم بيانات مستقبلية لتأكيد المراحل.",
+            "• درجة الثقة تقدير تلاقي عوامل وليست احتمال ربح معايراً.",
+            "• اختبار OHLC بحثي؛ لا يتضمن سبريد/انزلاق تاريخي فعلي أو بيانات تدفق أوامر مؤسسية.",
+            "• استراتيجية اختبار مستقلة؛ لا تغيّر إشارات أو شروط محرك MATH FLOW الحي."
+        ]
+        send(chat_id, "\\n".join(lines))
+    except Exception as e:
+        try:
+            send(chat_id, "🧪 AMD–IFVG TEST — تعذر إكمال الاختبار: " + str(e)[:200])
+        except Exception:
+            pass
+
+
 @app.post("/telegram/webhook")
 async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     expected = hashlib.sha256(BOT_TOKEN.encode()).hexdigest() if BOT_TOKEN else ""
@@ -1435,6 +1484,9 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     elif cmd == "/backtest":
         background_tasks.add_task(run_backtest_job, chat_id)
         reply = "بدأ الاختبار التاريخي الموسع الآن 🧪\nسأرسل التقرير هنا فور اكتماله."
+    elif cmd == "/amd_ifvg":
+        background_tasks.add_task(run_amd_ifvg_job, chat_id)
+        reply = "🧪 AMD–IFVG TEST — بدأ اختبار Accumulation + Manipulation + IFVG + Retest + Distribution على XAU/USD M30. سأرسل تقرير التدريب وOOS ومقارنة BUY/SELL. محرك MATH FLOW الحي لم يتغير."
     elif cmd == "/fib_backtest":
         background_tasks.add_task(run_fib_supply_demand_job, chat_id)
         reply = "🧪 FIB TEST — بدأ اختبار Fibonacci + Supply/Demand + AVWAP على XAU/USD M30. سأرسل تقرير التدريب والاختبار المستقل هنا. محرك الإشارات الحالي لم يتغير."
