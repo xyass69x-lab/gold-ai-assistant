@@ -6,9 +6,7 @@ All candidates are evaluated on closed candles and entered at the next M5 open.
 from datetime import datetime, timezone
 import math
 
-from app.historical_data import fetch_historical_market_data
-from app.market_data import _fetch_chart
-from app.market_data import resample_candles
+from app.historical_data import fetch_historical_market_data, _fetch_timeframe
 from app.strategy_mtf import analyze_mtf, atr
 from app.scalp_strategy import analyze_scalp
 from app.structure_strategy import analyze_structure
@@ -94,7 +92,9 @@ def run_backtest_suite(data=None):
                 "نحتاج 1000 على الأقل، ويفضل 3000+ لتقسيم زمني.")
     # MTF requires daily context. Fetch it separately; it is historical-only.
     try:
-        data["d1"] = _fetch_chart("1d", "2y", 86400, force=True)
+        end_date = datetime.fromtimestamp(int(data["h1"][-1]["timestamp"]), timezone.utc).date()
+        start_date = end_date.replace(year=end_date.year - 2)
+        data["d1"] = _fetch_timeframe("D1", start_date, end_date, max_days=31)
         data["m1"] = []
     except Exception as exc:
         return f"⚠️ تعذر تحميل بيانات D1 اللازمة لاختبار MTF: {type(exc).__name__}. لم تُصدر نتائج ناقصة."
@@ -157,7 +157,7 @@ def run_backtest_suite(data=None):
         if len(closed15) >= 205:
             school_side = "BUY" if closed15[-1]["close"] > closed15[-1]["open"] else "SELL"
             try:
-                school_result = analyze_confluence(view, school_side, entry)
+                school_result = analyze_confluence(view, school_side, entry, require_confluence=False)
                 votes = school_result.get("votes") or {}
                 m15_atr = atr(closed15, 14)[-1]
                 if m15_atr and m15_atr > 0:
