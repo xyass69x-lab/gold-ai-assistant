@@ -305,15 +305,15 @@ def _expanded_backtest_signals(bars):
 
 
 def run_structural_backtest_job(chat_id):
-    """One-year 2025 expanded breakout + retest backtest; live strategy unchanged."""
+    """One-year 2026 out-of-sample expanded breakout + retest backtest; live strategy unchanged."""
     try:
         # Backtest-only target experiment: $8/$15/$25; live strategy remains unchanged.
         backtest_targets = (8.0, 15.0, 25.0)
-        bars = _fetch_backtest_year_bars(2025)
+        bars = _fetch_backtest_year_bars(2026)
         detected = _expanded_backtest_signals(bars)
         trades = []
         next_available = 0
-        year_start_ts = datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()
+        year_start_ts = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
         for i in range(len(bars) - 1):
             if bars[i]["timestamp"] < year_start_ts or i < next_available or not detected[i]:
                 continue
@@ -355,7 +355,7 @@ def run_structural_backtest_job(chat_id):
             next_available = exit_i + 1
 
         if not trades:
-            core.send(chat_id, "🧪 باك تست 2025 انتهى: لم تظهر أي صفقة وفق شروط الاستراتيجية.")
+            core.send(chat_id, "🧪 اختبار خارج العينة 2026 انتهى: لم تظهر أي صفقة وفق شروط الاستراتيجية.")
             return
         net = sum(t["pnl"] for t in trades)
         gross_profit = sum(t["pnl"] for t in trades if t["pnl"] > 0)
@@ -374,7 +374,7 @@ def run_structural_backtest_job(chat_id):
         sl_count = sum(t["exit"] == "SL" and not t["hits"][0] for t in trades)
         msg = (
             "🧪 YASS PRIME AI — STRUCTURAL BREAKOUT RETEST\n"
-            "الباك تست السنوي: 2025 | XAU/USD | M30\n"
+            "اختبار خارج العينة: 2026 | XAU/USD | M30\n"
             f"الشموع: {len(bars)} | الصفقات: {len(trades)}\n"
             f"BUY: {buys} | SELL: {sells}\n"
             f"TP1: {tp_counts[0]} | TP2: {tp_counts[1]} | TP3: {tp_counts[2]}\n"
@@ -387,14 +387,14 @@ def run_structural_backtest_job(chat_id):
         )
         core.send(chat_id, msg)
     except Exception as exc:
-        core.send(chat_id, f"❌ تعذر إكمال باك تست 2025: {str(exc)[:220]}")
+        core.send(chat_id, f"❌ تعذر إكمال اختبار خارج العينة 2026: {str(exc)[:220]}")
 
 def _help(chat_id):
     core.send(chat_id,
         f"📊 {core.APP_NAME} — الاستراتيجية الحية الوحيدة\n"
         "Structural Breakout Retest | XAU/USD | M30\n"
         "/start ربط التنبيهات\n/status حالة المحرك\n/signal آخر إشارة محفوظة\n"
-        "/results حالة آخر صفقة وأهدافها\n/structbacktest اختبار تاريخي لسنة 2025\n/testalert اختبار وصول التنبيه\n"
+        "/results حالة آخر صفقة وأهدافها\n/structbacktest اختبار خارج العينة لسنة 2026\n/testalert اختبار وصول التنبيه\n"
         "SL 120 نقطة ($12) | TP1 100 ($10) | TP2 150 ($15) | TP3 250 ($25)\n"
         "ثلث الصفقة عند كل هدف؛ الوقف ثابت. التنفيذ يدوي ولا يرسل البوت أوامر للوسيط.")
 
@@ -435,7 +435,7 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
                 core.send(chat_id, "لا توجد صفقة مفتوحة حالياً.")
         elif command == "/structbacktest":
             background_tasks.add_task(run_structural_backtest_job, chat_id)
-            core.send(chat_id, "🧪 بدأ باك تست سنة 2025 لاستراتيجية Structural Breakout Retest على بيانات XAU/USD M30. سأرسل النتائج عند اكتماله.")
+            core.send(chat_id, "🧪 بدأ اختبار خارج العينة لسنة 2026 لاستراتيجية Structural Breakout Retest على بيانات XAU/USD M30. سأرسل النتائج عند اكتماله.")
         elif command == "/testalert":
             core.send(chat_id, f"🔔 اختبار التنبيه — {core.APP_NAME} / Structural Breakout Retest")
         else:
