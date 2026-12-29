@@ -23,7 +23,7 @@ from app.structure_strategy import analyze_structure
 from app.trade_tracker import evaluate_trade_candle
 from app.pattern_results import scan_patterns, weekly_results
 from app.confluence_engine import analyze_confluence
-from app.gtc_structure import analyze_gtc_structure, format_gtc_signal
+from app.gtc_structure_v2 import analyze_gtc_structure, format_gtc_signal
 from app.structural_fixed_points_test import run_structural_fixed_points_test
 
 def fetch_structural_test_bars():
@@ -1216,6 +1216,19 @@ def health():
         "engine": ENGINE_STATE["status"],
         "notifications_pending": pending_notification_count(),
     }
+
+@app.get("/api/gtc/backtest")
+def gtc_structure_backtest(cost_points: float = 0.0):
+    """Run the independent GTC Structure v2 OHLC backtest; read-only."""
+    if not math.isfinite(cost_points) or cost_points < 0:
+        raise HTTPException(400, "cost_points must be a finite non-negative number")
+    try:
+        from app.historical_data import fetch_historical_market_data
+        from app.gtc_structure_v2_backtest import run_gtc_backtest
+        market_data = fetch_historical_market_data()
+        return run_gtc_backtest(market_data, cost_points=cost_points)
+    except Exception as exc:
+        raise HTTPException(503, f"GTC backtest unavailable: {type(exc).__name__}: {str(exc)[:220]}") from exc
 # Read-only test diagnostics; does not alter signal eligibility.
 from app.pro_audit import audit as pro_audit, freshness as pro_freshness
 
