@@ -317,6 +317,37 @@ async def telegram_webhook(request: Request):
                 reply = await asyncio.to_thread(run_backtest_report)
             except Exception as exc:
                 reply = f"⚠️ تعذر إكمال الاختبار التاريخي: {str(exc)[:250]}"
+        elif command == "/gtc_backtest":
+            try:
+                from app.gtc_history import fetch_gtc_history
+                from app.gtc_structure_v2_backtest import run_gtc_backtest
+                market_data = await asyncio.to_thread(fetch_gtc_history)
+                result = await asyncio.to_thread(run_gtc_backtest, market_data)
+                def gtc_line(label, stats):
+                    pf = "—" if stats["profit_factor"] is None else f'{stats["profit_factor"]:.2f}'
+                    avg = "—" if stats["average_confidence"] is None else f'{stats["average_confidence"]:.1f}%'
+                    return (f'{label}: {stats["trades"]} صفقة | TP1 {stats["tp1_hit"]} | TP2 {stats["tp2_hit"]} | SL {stats["stop"]} | '
+                            f'صافي {stats["net_points"]:+.1f} نقطة ({stats["net_r"]:+.2f}R) | PF {pf} | DD {stats["max_drawdown_points"]:.1f} نقطة | '
+                            f'BUY {stats["buy"]} / SELL {stats["sell"]} | متوسط الثقة {avg}')
+                start = datetime.fromtimestamp(result["window"]["start"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                finish = datetime.fromtimestamp(result["window"]["end"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+                reply = (
+                    "◈ GTC STRUCTURE V2 — BACKTEST مستقل / RESEARCH ONLY\n"
+                    f'المصدر: {result["source"]}\n'
+                    f'الفترة: {start} إلى {finish}\n'
+                    f'الشموع: M5={result["bars"]["m5"]} | M15={result["bars"]["m15"]} | H1={result["bars"]["h1"]}\n'
+                    "الإعدادات: SL 90 نقطة | TP1 100 | TP2 150 | 50% لكل هدف | الوقف ثابت | أقصى احتفاظ 24 شمعة M5\n"
+                    "الدخول افتتاح الشمعة التالية بعد التأكيد | عند لمس الوقف والهدف في شمعة واحدة يُحتسب الوقف أولاً\n"
+                    "━━━━━━━━━━━━━━━━━━\n"
+                    + gtc_line("FULL", result["full"]) + "\n"
+                    + gtc_line("TRAIN 70%", result["train"]) + "\n"
+                    + gtc_line("OOS 30%", result["out_of_sample"]) + "\n"
+                    "━━━━━━━━━━━━━━━━━━\n"
+                    "تنبيه: حد العينة 500 شمعة M5؛ قد تكون قصيرة واستكشافية فقط. لا تشمل النتائج السبريد أو الانزلاق أو العمولة أو أثر الأخبار. "
+                    "الثقة درجة تحقق فني وليست احتمال ربح إحصائياً. الاختبار مستقل ولا يرسل إشارات أو يغيّر محرك التداول الحي."
+                )
+            except Exception as exc:
+                reply = f"⚠️ تعذر تشغيل GTC V2 backtest: {str(exc)[:350]}"
         elif command == "/precision_test":
             try:
                 from app.precision_engine import run_report
