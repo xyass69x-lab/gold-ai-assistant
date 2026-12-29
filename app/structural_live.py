@@ -307,6 +307,8 @@ def _expanded_backtest_signals(bars):
 def run_structural_backtest_job(chat_id):
     """One-year 2025 expanded breakout + retest backtest; live strategy unchanged."""
     try:
+        # Backtest-only TP1 experiment: 8 dollars; live strategy remains unchanged.
+        backtest_targets = (8.0, 15.0, 25.0)
         bars = _fetch_backtest_year_bars(2025)
         detected = _expanded_backtest_signals(bars)
         trades = []
@@ -319,8 +321,8 @@ def run_structural_backtest_job(chat_id):
             entry_i = i + 1
             entry = bars[entry_i]["open"]
             stop = entry - SL_DISTANCE if side == "BUY" else entry + SL_DISTANCE
-            targets = ([entry + d for d in TARGET_DISTANCES] if side == "BUY"
-                       else [entry - d for d in TARGET_DISTANCES])
+            targets = ([entry + d for d in backtest_targets] if side == "BUY"
+                       else [entry - d for d in backtest_targets])
             hit = [False, False, False]
             exit_reason = "TIME"
             exit_i = min(entry_i + MAX_HOLD_BARS - 1, len(bars) - 1)
@@ -329,7 +331,7 @@ def run_structural_backtest_job(chat_id):
                 bar = bars[j]
                 stop_hit = bar["low"] <= stop if side == "BUY" else bar["high"] >= stop
                 if stop_hit:
-                    pnl += sum((TARGET_DISTANCES[k] if hit[k] else 0.0) for k in range(3)) / 3.0
+                    pnl += sum((backtest_targets[k] if hit[k] else 0.0) for k in range(3)) / 3.0
                     pnl -= sum(1 for k in range(3) if not hit[k]) * SL_DISTANCE / 3.0
                     exit_reason = "SL"
                     exit_i = j
@@ -338,7 +340,7 @@ def run_structural_backtest_job(chat_id):
                     touched = bar["high"] >= target if side == "BUY" else bar["low"] <= target
                     if touched and not hit[k]:
                         hit[k] = True
-                        pnl += TARGET_DISTANCES[k] / 3.0
+                        pnl += backtest_targets[k] / 3.0
                 if all(hit):
                     exit_reason = "TP3"
                     exit_i = j
@@ -380,7 +382,7 @@ def run_structural_backtest_job(chat_id):
             f"Net: {net:+.2f}$ | PF: {(gross_profit / gross_loss if gross_loss else 0):.2f}\n"
             f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net / len(trades):+.2f}$\n"
             "القواعد: دخول افتتاح الشمعة التالية، 3 أجزاء متساوية، وقف ثابت 12$، "
-            "أهداف 10$/15$/25$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
+            "أهداف 8$/15$/25$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
             "حد أقصى 24 شمعة. دون سبريد أو انزلاق أو عمولة."
         )
         core.send(chat_id, msg)
