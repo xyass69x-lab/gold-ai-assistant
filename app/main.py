@@ -332,17 +332,17 @@ async def telegram_webhook(request: Request):
                 start = datetime.fromtimestamp(result["window"]["start"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 finish = datetime.fromtimestamp(result["window"]["end"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 reply = (
-                    "◈ GTC STRUCTURE V2 — BACKTEST مستقل / RESEARCH ONLY\\n"
-                    f'المصدر: {result["source"]}\\n'
-                    f'الفترة: {start} إلى {finish}\\n'
-                    f'الشموع: M5={result["bars"]["m5"]} | M15={result["bars"]["m15"]} | H1={result["bars"]["h1"]}\\n'
-                    "الإعدادات: SL 90 نقطة | TP1 100 | TP2 150 | 50% لكل هدف | الوقف ثابت | أقصى احتفاظ 24 شمعة M5\\n"
-                    "الدخول افتتاح الشمعة التالية بعد التأكيد | عند لمس الوقف والهدف في شمعة واحدة يُحتسب الوقف أولاً\\n"
-                    "━━━━━━━━━━━━━━━━━━\\n"
-                    + gtc_line("FULL", result["full"]) + "\\n"
-                    + gtc_line("TRAIN 70%", result["train"]) + "\\n"
-                    + gtc_line("OOS 30%", result["out_of_sample"]) + "\\n"
-                    "━━━━━━━━━━━━━━━━━━\\n"
+                    "◈ GTC STRUCTURE V2 — BACKTEST مستقل / RESEARCH ONLY\n"
+                    f'المصدر: {result["source"]}\n'
+                    f'الفترة: {start} إلى {finish}\n'
+                    f'الشموع: M5={result["bars"]["m5"]} | M15={result["bars"]["m15"]} | H1={result["bars"]["h1"]}\n'
+                    "الإعدادات: SL 90 نقطة | TP1 100 | TP2 150 | 50% لكل هدف | الوقف ثابت | أقصى احتفاظ 24 شمعة M5\n"
+                    "الدخول افتتاح الشمعة التالية بعد التأكيد | عند لمس الوقف والهدف في شمعة واحدة يُحتسب الوقف أولاً\n"
+                    "━━━━━━━━━━━━━━━━━━\n"
+                    + gtc_line("FULL", result["full"]) + "\n"
+                    + gtc_line("TRAIN 70%", result["train"]) + "\n"
+                    + gtc_line("OOS 30%", result["out_of_sample"]) + "\n"
+                    "━━━━━━━━━━━━━━━━━━\n"
                     "تنبيه: حد العينة 500 شمعة M5؛ قد تكون قصيرة واستكشافية فقط. لا تشمل النتائج السبريد أو الانزلاق أو العمولة أو أثر الأخبار. "
                     "الثقة درجة تحقق فني وليست احتمال ربح إحصائياً. الاختبار مستقل ولا يرسل إشارات أو يغيّر محرك التداول الحي."
                 )
