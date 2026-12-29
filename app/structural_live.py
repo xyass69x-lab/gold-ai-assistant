@@ -256,6 +256,9 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
                 core.send(chat_id, f"الصفقة المفتوحة: {row[3]} | Entry {_format_price(row[4])} | SL {_format_price(row[5])}\nTP1 {_format_price(row[6])}: {'تم' if row[9] else 'بانتظار'}\nTP2 {_format_price(row[7])}: {'تم' if row[10] else 'بانتظار'}\nTP3 {_format_price(row[8])}: {'تم' if row[11] else 'بانتظار'}")
             else:
                 core.send(chat_id, "لا توجد صفقة مفتوحة حالياً.")
+        elif command == "/structbacktest":
+            background_tasks.add_task(run_structural_backtest_job, chat_id)
+            core.send(chat_id, "بدأ اختبار Structural Breakout Retest لسنة 2025 على بيانات M30. سأرسل التقرير عند اكتماله.")
         elif command == "/testalert":
             core.send(chat_id, f"🔔 اختبار التنبيه — {core.APP_NAME} / Structural Breakout Retest")
         else:
@@ -305,3 +308,119 @@ for route in core.app.routes:
         break
 
 app = core.app
+
+
+def run_structural_backtest_job(chat_id):
+    """One-year 2025 historical backtest using the exact live signal detector and fixed trade distances."""
+    import csv
+    import io
+    import requests
+
+    try:
+        url = "https://raw.githubusercontent.com/ejtraderLabs/historical-data/main/XAUUSD/XAUUSDm30.csv"
+        response = requests.get(url, timeout=90)
+        response.raise_for_status()
+        reader = csv.DictReader(io.StringIO(response.text))
+        bars = []
+        for row in reader:
+            stamp = str(row.get("Date", "")).strip()
+            if not stamp.startswith("2025-"):
+                continue
+            try:
+                # Source stores XAUUSD prices in cents (e.g. 154385 = 1543.85).
+                o, h, lo, c = [float(row[k]) / 100.0 for k in ("open", "high", "low", "close")]
+                ts = int(datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+                if min(o, h, lo, c) <= 0 or h < max(o, lo, c) or lo > min(o, h, c):
+                    continue
+                bars.append({"timestamp": ts, "open": o, "high": h, "low": lo, "close": c})
+            except (KeyError, TypeError, ValueError):
+                continue
+        bars.sort(key=lambda x: x["timestamp"])
+        if len(bars) < 500:
+            raise RuntimeError(f"البيانات غير كافية لسنة 2025: {len(bars)} شمعة")
+        detected = _structural_signals(bars)
+        split = int(len(bars) * 0.70)
+
+        def simulate(start, end):
+            trades = []
+            i = start
+            while i < end - 1:
+                sig = detected[i]
+                if not sig:
+                    i += 1
+                    continue
+                side = sig["side"]
+                entry_bar = bars[i + 1]
+                entry = entry_bar["open"]
+                stop = entry - SL_DISTANCE if side == "BUY" else entry + SL_DISTANCE
+                targets = ([entry + x for x in TARGET_DISTANCES] if side == "BUY"
+                           else [entry - x for x in TARGET_DISTANCES])
+                hits = [False, False, False]
+                leg_r = [0.0, 0.0, 0.0]
+                exit_index = min(end - 1, i + 1 + MAX_HOLD_BARS)
+                for j in range(i + 1, exit_index + 1):
+                    b = bars[j]
+                    stop_hit = b["low"] <= stop if side == "BUY" else b["high"] >= stop
+                    touched = [b["high"] >= targets[k] if side == "BUY" else b["low"] <= targets[k] for k in range(3)]
+                    # Conservative OHLC: if stop and any target are touched in one candle, stop wins for all remaining legs.
+                    if stop_hit:
+                        for k in range(3):
+                            if not hits[k]:
+                                leg_r[k] = -1.0 / 3.0
+                        break
+                    for k in range(3):
+                        if touched[k] and not hits[k]:
+                            hits[k] = True
+                            leg_r[k] = TARGET_DISTANCES[k] / SL_DISTANCE / 3.0
+                    if all(hits):
+                        break
+                    if j == exit_index:
+                        px = b["close"]
+                        move = (px - entry) if side == "BUY" else (entry - px)
+                        for k in range(3):
+                            if not hits[k]:
+                                leg_r[k] = move / SL_DISTANCE / 3.0
+                trades.append({"side": side, "r": sum(leg_r), "hits": hits})
+                i = max(i + 1, exit_index + 1)
+            if not trades:
+                return {"trades": 0, "buy": 0, "sell": 0, "tp": [0,0,0], "net": 0.0, "pf": None, "dd": 0.0, "wins": 0}
+            values = [t["r"] for t in trades]
+            gains = sum(x for x in values if x > 0)
+            losses = -sum(x for x in values if x < 0)
+            equity = peak = dd = 0.0
+            for x in values:
+                equity += x
+                peak = max(peak, equity)
+                dd = max(dd, peak - equity)
+            return {"trades":len(trades), "buy":sum(t["side"]=="BUY" for t in trades),
+                    "sell":sum(t["side"]=="SELL" for t in trades),
+                    "tp":[sum(t["hits"][k] for t in trades) for k in range(3)],
+                    "net":sum(values), "pf":gains/losses if losses else (float("inf") if gains else None),
+                    "dd":dd, "wins":sum(x>0 for x in values)}
+
+        full = simulate(220, len(bars)-1)
+        train = simulate(220, split-1)
+        oos = simulate(split, len(bars)-1)
+        def pf(x):
+            return "∞" if x["pf"] == float("inf") else ("—" if x["pf"] is None else f'{x["pf"]:.2f}')
+        def section(label, x):
+            return (f'{label}: {x["trades"]} صفقة | BUY {x["buy"]} / SELL {x["sell"]}\\n'
+                    f'TP1 {x["tp"][0]} | TP2 {x["tp"][1]} | TP3 {x["tp"][2]}\\n'
+                    f'Net {x["net"]:+.2f}R | PF {pf(x)} | DD {x["dd"]:.2f}R | رابحة {x["wins"]}')
+        report = [
+            "🧪 YASS MATH FLOW — STRUCTURAL BREAKOUT RETEST",
+            f'XAU/USD M30 | 2025 | {len(bars)} شمعة | {datetime.fromtimestamp(bars[0]["timestamp"], timezone.utc).date()} إلى {datetime.fromtimestamp(bars[-1]["timestamp"], timezone.utc).date()}',
+            "SL $12 ثابت | TP1 $10 | TP2 $15 | TP3 $25 | ثلث الحجم لكل هدف | حد 24 شمعة",
+            "دخول افتتاح الشمعة التالية؛ الوقف أولاً عند تعارضه مع هدف داخل الشمعة.",
+            "تقسيم زمني: 70% تدريب / 30% خارج العينة.",
+            "",
+            section("كامل العينة", full), "", section("التدريب 70%", train), "",
+            section("خارج العينة 30%", oos), "",
+            "مهم: مصدر OHLC لا يوفر سبريد/عمولة/انزلاق تاريخي موثقاً؛ لم تُحتسب. نتائج محاكاة وليست ضماناً."
+        ]
+        core.send(chat_id, "\\n".join(report))
+    except Exception as exc:
+        try:
+            core.send(chat_id, "تعذر إكمال Structural Backtest: " + str(exc)[:220])
+        except Exception:
+            pass
