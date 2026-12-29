@@ -12,8 +12,6 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from app.amd_ifvg_strategy import analyze as amd_ifvg_analyze, run_backtest as run_amd_ifvg_backtest
-from app.fib_supply_demand import run_fib_supply_demand_backtest
 
 load_dotenv()
 
