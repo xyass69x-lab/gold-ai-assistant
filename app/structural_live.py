@@ -271,11 +271,44 @@ def _fetch_backtest_year_bars(year=2025):
     return ordered
 
 
+def _expanded_backtest_signals(bars):
+    """Backtest-only expansion: confirmed range breakouts plus retests."""
+    from app.quant_engine import atr
+    av = atr(bars)
+    out = [None] * len(bars)
+    # Preserve the currently adopted retest signals as one entry family.
+    retests = _structural_signals(bars)
+    for i in range(len(bars)):
+        if retests[i]:
+            out[i] = retests[i]
+    # Add a second entry family for a candle that itself closes beyond the
+    # prior 20-candle range with directional confirmation.
+    for i in range(max(core.MIN_BARS, 22), len(bars) - 1):
+        if out[i] or av[i] is None or av[i] <= 0:
+            continue
+        b = bars[i]
+        level_hi = max(x["high"] for x in bars[i - 20:i])
+        level_lo = min(x["low"] for x in bars[i - 20:i])
+        side = None
+        if b["close"] > level_hi and b["close"] > b["open"]:
+            side = "BUY"
+            risk = max(1.2 * av[i], b["close"] - level_hi + .10 * av[i])
+        elif b["close"] < level_lo and b["close"] < b["open"]:
+            side = "SELL"
+            risk = max(1.2 * av[i], level_lo - b["close"] + .10 * av[i])
+        else:
+            continue
+        if risk <= 3.0 * av[i]:
+            out[i] = {"side": side, "risk": risk, "price": b["close"],
+                      "atr": av[i], "setup": "BREAKOUT"}
+    return out
+
+
 def run_structural_backtest_job(chat_id):
-    """One-year 2025 backtest using the exact live signal and fixed exit rules."""
+    """One-year 2025 expanded breakout + retest backtest; live strategy unchanged."""
     try:
         bars = _fetch_backtest_year_bars(2025)
-        detected = _structural_signals(bars)
+        detected = _expanded_backtest_signals(bars)
         trades = []
         next_available = 0
         year_start_ts = datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()
