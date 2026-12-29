@@ -333,14 +333,18 @@ def run_structural_backtest_job(chat_id):
         buys = sum(t["side"] == "BUY" for t in trades)
         sells = len(trades) - buys
         tp_counts = [sum(t["hits"][k] for t in trades) for k in range(3)]
-        sl_count = sum(t["exit"] == "SL" for t in trades)
+        # TP1 means the trade is classified as successful even if the
+        # remaining portions later hit SL. Net PnL still reflects all portions.
+        success_count = sum(t["hits"][0] for t in trades)
+        sl_count = sum(t["exit"] == "SL" and not t["hits"][0] for t in trades)
         msg = (
             "🧪 YASS PRIME AI — STRUCTURAL BREAKOUT RETEST\n"
             "الباك تست السنوي: 2025 | XAU/USD | M30\n"
             f"الشموع: {len(bars)} | الصفقات: {len(trades)}\n"
             f"BUY: {buys} | SELL: {sells}\n"
             f"TP1: {tp_counts[0]} | TP2: {tp_counts[1]} | TP3: {tp_counts[2]}\n"
-            f"SL: {sl_count} | Net: {net:+.2f}$ | PF: {(gross_profit / gross_loss if gross_loss else 0):.2f}\n"
+            f"الناجحة (وصلت TP1): {success_count} | SL قبل TP1: {sl_count}\n"
+            f"Net: {net:+.2f}$ | PF: {(gross_profit / gross_loss if gross_loss else 0):.2f}\n"
             f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net / len(trades):+.2f}$\n"
             "القواعد: دخول افتتاح الشمعة التالية، 3 أجزاء متساوية، وقف ثابت 12$، "
             "أهداف 10$/15$/25$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
