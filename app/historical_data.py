@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
-from app.market_data import MarketDataError, fetch_market_data
+from app.market_data import MarketDataError, fetch_market_data, _fetch_twelvedata_chart, resample_candles
 
 API_URL = "https://www.algospecial.com/api/ohlc.php"
 SOURCE_NAME = "AlgoSpecial XAUUSD historical OHLC (broker-server time)"
@@ -137,8 +137,56 @@ def _short_spot_fallback(now, reason):
     return data
 
 
+def _twelvedata_history_fallback(now_ts, primary_reason):
+    """Use the configured Twelve Data feed for a longer research-only sample."""
+    m5_raw = _fetch_twelvedata_chart("5m")
+    m15_raw = _fetch_twelvedata_chart("15m")
+    h1_raw = _fetch_twelvedata_chart("1h")
+    h4_raw = resample_candles(h1_raw, 3600, 14400)
+
+    if not m5_raw:
+        raise MarketDataError("Twelve Data لم يُرجع شموع M5")
+    latest_m5_open = max(bar["timestamp"] for bar in m5_raw)
+    m5 = _closed(m5_raw, 300, latest_m5_open)
+    m15 = _closed(m15_raw, 900, latest_m5_open)
+    h1 = _closed(h1_raw, 3600, latest_m5_open)
+    h4 = _closed(h4_raw, 14400, latest_m5_open)
+
+    if len(m5) < MIN_M5_CANDLES:
+        raise MarketDataError(
+            f"Twelve Data أعاد {len(m5)} شمعة M5 مغلقة فقط؛ نحتاج {MIN_M5_CANDLES}"
+        )
+    if len(m15) < 220 or len(h1) < 60 or len(h4) < 50:
+        raise MarketDataError(
+            f"أطر Twelve Data غير كافية: M15={len(m15)}, H1={len(h1)}, H4={len(h4)}"
+        )
+
+    start = datetime.fromtimestamp(m5[0]["timestamp"], timezone.utc).date().isoformat()
+    end = datetime.fromtimestamp(m5[-1]["timestamp"], timezone.utc).date().isoformat()
+    print(
+        f"HISTORICAL_DATA_FAILOVER source=TwelveData M5={len(m5)} "
+        f"M15={len(m15)} H1={len(h1)} H4={len(h4)} "
+        f"primary_error={str(primary_reason)[:160]}",
+        flush=True,
+    )
+    return {
+        "symbol": "XAUUSD",
+        "source": "Twelve Data XAU/USD historical OHLC (UTC; AlgoSpecial fallback)",
+        "live_price_source": "Historical backtest — no live quote used",
+        "live_quote": None,
+        "m5": m5, "m15": m15, "h1": h1, "h4": h4,
+        "checked_at": datetime.fromtimestamp(latest_m5_open, timezone.utc).isoformat(),
+        "m5_age_seconds": 0, "m15_age_seconds": 0,
+        "h1_age_seconds": 0, "h4_age_seconds": 0,
+        "history_window_start": start,
+        "history_window_end": end,
+        "history_lag_days": max(0, (datetime.fromtimestamp(now_ts, timezone.utc).date()
+                                    - datetime.fromtimestamp(latest_m5_open, timezone.utc).date()).days),
+    }
+
+
 def fetch_historical_market_data(now=None):
-    """Fetch a 31-day closed MTF sample ending at the newest date actually published."""
+    """Fetch a closed MTF sample; prefer AlgoSpecial, then Twelve Data history."""
     now_ts = time.time() if now is None else float(now)
     current_date = datetime.fromtimestamp(now_ts, timezone.utc).date()
     initial_start = current_date - timedelta(days=HISTORY_DAYS - 1)
@@ -206,6 +254,15 @@ def fetch_historical_market_data(now=None):
             "history_lag_days": max(0, (current_date - window_end).days),
         }
     except MarketDataError as exc:
-        # If the historical provider is unavailable, preserve a transparent
-        # short spot diagnostic; the report must not pretend it is OOS.
-        return _short_spot_fallback(now_ts, exc)
+        # First try the already-configured Twelve Data key for up to 5000 M5
+        # bars. This is backtest-only and does not change live market feeds.
+        try:
+            return _twelvedata_history_fallback(now_ts, exc)
+        except MarketDataError as fallback_exc:
+            reason = f"AlgoSpecial: {exc}; Twelve Data: {fallback_exc}"
+            print(
+                f"HISTORICAL_DATA_FALLBACK_FAILED {str(reason)[:240]}",
+                flush=True,
+            )
+            # Keep the short diagnostic transparent; never claim OOS on it.
+            return _short_spot_fallback(now_ts, reason)
