@@ -28,7 +28,7 @@ def _unique_levels(values, minimum_gap):
     return result
 
 
-def analyze_confluence(data, side, entry, pip_size=None):
+def analyze_confluence(data, side, entry, pip_size=None, require_confluence=True):
     """Return six independent directional votes, structural targets and stop.
 
     Inputs are closed M5/M15/H1 bars. The score is a technical evidence count,
@@ -136,6 +136,8 @@ def analyze_confluence(data, side, entry, pip_size=None):
     aligned = [name for name, vote in votes.items() if vote == side]
     opposed = [name for name, vote in votes.items() if vote and vote != side]
     score = len(aligned)
+    if not require_confluence:
+        return {"ok": True, "score": score, "votes": votes, "aligned": aligned, "opposed": opposed}
     # Require four of six directional votes, with no more than one opposing vote.
     if score < 4 or len(opposed) > 1:
         return {
