@@ -9,7 +9,7 @@ from app.gtc_structure_v2 import (
 M5_SECONDS = 300
 M15_SECONDS = 900
 H1_SECONDS = 3600
-MIN_M5_BARS = 3000
+MIN_M5_BARS = 500  # يسمح بعينة المصدر القديم القصيرة؛ النتائج استكشافية فقط
 
 
 def _stats(trades):
