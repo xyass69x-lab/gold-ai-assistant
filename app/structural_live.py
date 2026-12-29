@@ -273,20 +273,9 @@ async def setup_structural_telegram():
         core.STATE["telegram"] = "TELEGRAM_BOT_TOKEN missing"
         return
     try:
-        core.tg("setWebhook", {"url": core.WEBHOOK_URL, "allowed_updates": ["message"],
-                              "drop_pending_updates": False,
-                              "secret_token": core.hashlib.sha256(core.BOT_TOKEN.encode()).hexdigest()})
-        core.tg("setMyName", {"name": core.APP_NAME})
+        # Telegram webhook and command menu are owned by the YASS MATH FLOW runtime.\n        core.tg("setMyName", {"name": core.APP_NAME})
         core.tg("setMyDescription", {"description": "إشارات Structural Breakout Retest للذهب XAU/USD مع دخول ووقف وثلاثة أهداف ثابتة."})
         core.tg("setMyShortDescription", {"short_description": "Structural Breakout Retest — إشارات الذهب"})
-        core.tg("setMyCommands", {"commands": [
-            {"command": "start", "description": "ربط التنبيهات"},
-            {"command": "help", "description": "شرح الاستراتيجية والأوامر"},
-            {"command": "status", "description": "حالة المحرك"},
-            {"command": "signal", "description": "آخر إشارة"},
-            {"command": "results", "description": "حالة الصفقة والأهداف"},
-            {"command": "testalert", "description": "اختبار وصول التنبيه"},
-        ]})
         core.STATE["telegram"] = "configured"
     except Exception as exc:
         core.STATE["telegram"] = str(exc)[:180]
