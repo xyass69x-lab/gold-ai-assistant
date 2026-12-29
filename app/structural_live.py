@@ -212,6 +212,130 @@ def evaluate_structural_once():
     return None
 
 
+def _fetch_backtest_year_bars(year=2025):
+    """Fetch historical M30 candles in bounded two-month windows."""
+    if not core.TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في Render")
+    from datetime import timedelta
+    start = datetime(year - 1, 12, 1, tzinfo=timezone.utc)
+    finish = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    bars = {}
+    cursor = start
+    while cursor < finish:
+        end = min(cursor + timedelta(days=55), finish)
+        response = core.requests.get(core.API_URL, params={
+            "symbol": "XAU/USD", "interval": "30min", "outputsize": 5000,
+            "timezone": "UTC", "order": "ASC",
+            "start_date": cursor.strftime("%Y-%m-%d %H:%M:%S"),
+            "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
+            "apikey": core.TWELVE_KEY,
+        }, timeout=45)
+        if response.status_code == 429:
+            raise RuntimeError("Twelve Data rate limit (429) أثناء جلب بيانات الاختبار")
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("status") == "error" or "values" not in payload:
+            raise RuntimeError("Twelve Data: " + str(payload.get("message", "بيانات الاختبار غير متاحة"))[:160])
+        for item in payload["values"]:
+            try:
+                ts = core.parse_time(item["datetime"])
+                op, hi, lo, cl = [float(item[k]) for k in ("open", "high", "low", "close")]
+                if min(op, hi, lo, cl) > 0 and hi >= max(op, lo, cl) and lo <= min(op, hi, cl):
+                    if datetime(year, 1, 1, tzinfo=timezone.utc).timestamp() <= ts < finish.timestamp():
+                        bars[ts] = {"timestamp": ts, "open": op, "high": hi, "low": lo, "close": cl}
+            except (KeyError, TypeError, ValueError):
+                continue
+        cursor = end
+    ordered = [bars[k] for k in sorted(bars)]
+    if len(ordered) < 3000:
+        raise RuntimeError(f"بيانات السنة غير مكتملة: تم استلام {len(ordered)} شمعة فقط")
+    return ordered
+
+
+def run_structural_backtest_job(chat_id):
+    """One-year 2025 backtest using the exact live signal and fixed exit rules."""
+    try:
+        bars = _fetch_backtest_year_bars(2025)
+        detected = _structural_signals(bars)
+        trades = []
+        next_available = 0
+        for i in range(len(bars) - 1):
+            if i < next_available or not detected[i]:
+                continue
+            side = detected[i]["side"]
+            entry_i = i + 1
+            entry = bars[entry_i]["open"]
+            stop = entry - SL_DISTANCE if side == "BUY" else entry + SL_DISTANCE
+            targets = ([entry + d for d in TARGET_DISTANCES] if side == "BUY"
+                       else [entry - d for d in TARGET_DISTANCES])
+            hit = [False, False, False]
+            exit_reason = "TIME"
+            exit_i = min(entry_i + MAX_HOLD_BARS - 1, len(bars) - 1)
+            pnl = 0.0
+            for j in range(entry_i, exit_i + 1):
+                bar = bars[j]
+                stop_hit = bar["low"] <= stop if side == "BUY" else bar["high"] >= stop
+                if stop_hit:
+                    pnl += sum((TARGET_DISTANCES[k] if hit[k] else 0.0) for k in range(3)) / 3.0
+                    pnl -= sum(1 for k in range(3) if not hit[k]) * SL_DISTANCE / 3.0
+                    exit_reason = "SL"
+                    exit_i = j
+                    break
+                for k, target in enumerate(targets):
+                    touched = bar["high"] >= target if side == "BUY" else bar["low"] <= target
+                    if touched and not hit[k]:
+                        hit[k] = True
+                        pnl += TARGET_DISTANCES[k] / 3.0
+                if all(hit):
+                    exit_reason = "TP3"
+                    exit_i = j
+                    break
+            else:
+                close = bars[exit_i]["close"]
+                direction = 1.0 if side == "BUY" else -1.0
+                for k in range(3):
+                    if not hit[k]:
+                        pnl += direction * (close - entry) / 3.0
+            if exit_reason == "TIME":
+                close = bars[exit_i]["close"]
+                direction = 1.0 if side == "BUY" else -1.0
+                for k in range(3):
+                    if not hit[k]:
+                        pnl += direction * (close - entry) / 3.0
+            trades.append({"side": side, "pnl": pnl, "hits": hit, "exit": exit_reason})
+            next_available = exit_i + 1
+
+        if not trades:
+            core.send(chat_id, "🧪 باك تست 2025 انتهى: لم تظهر أي صفقة وفق شروط الاستراتيجية.")
+            return
+        net = sum(t["pnl"] for t in trades)
+        gross_profit = sum(t["pnl"] for t in trades if t["pnl"] > 0)
+        gross_loss = -sum(t["pnl"] for t in trades if t["pnl"] < 0)
+        equity = peak = max_dd = 0.0
+        for t in trades:
+            equity += t["pnl"]
+            peak = max(peak, equity)
+            max_dd = max(max_dd, peak - equity)
+        buys = sum(t["side"] == "BUY" for t in trades)
+        sells = len(trades) - buys
+        tp_counts = [sum(t["hits"][k] for t in trades) for k in range(3)]
+        sl_count = sum(t["exit"] == "SL" for t in trades)
+        msg = (
+            "🧪 YASS PRIME AI — STRUCTURAL BREAKOUT RETEST\n"
+            "الباك تست السنوي: 2025 | XAU/USD | M30\n"
+            f"الشموع: {len(bars)} | الصفقات: {len(trades)}\n"
+            f"BUY: {buys} | SELL: {sells}\n"
+            f"TP1: {tp_counts[0]} | TP2: {tp_counts[1]} | TP3: {tp_counts[2]}\n"
+            f"SL: {sl_count} | Net: {net:+.2f}$ | PF: {(gross_profit / gross_loss if gross_loss else 0):.2f}\n"
+            f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net / len(trades):+.2f}$\n"
+            "القواعد: دخول افتتاح الشمعة التالية، 3 أجزاء متساوية، وقف ثابت 12$، "
+            "أهداف 10$/15$/25$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
+            "حد أقصى 24 شمعة. دون سبريد أو انزلاق أو عمولة."
+        )
+        core.send(chat_id, msg)
+    except Exception as exc:
+        core.send(chat_id, f"❌ تعذر إكمال باك تست 2025: {str(exc)[:220]}")
+
 def _help(chat_id):
     core.send(chat_id,
         f"📊 {core.APP_NAME} — الاستراتيجية الحية الوحيدة\n"
@@ -256,6 +380,9 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
                 core.send(chat_id, f"الصفقة المفتوحة: {row[3]} | Entry {_format_price(row[4])} | SL {_format_price(row[5])}\nTP1 {_format_price(row[6])}: {'تم' if row[9] else 'بانتظار'}\nTP2 {_format_price(row[7])}: {'تم' if row[10] else 'بانتظار'}\nTP3 {_format_price(row[8])}: {'تم' if row[11] else 'بانتظار'}")
             else:
                 core.send(chat_id, "لا توجد صفقة مفتوحة حالياً.")
+        elif command == "/structbacktest":
+            background_tasks.add_task(run_structural_backtest_job, chat_id)
+            core.send(chat_id, "🧪 بدأ باك تست سنة 2025 لاستراتيجية Structural Breakout Retest على بيانات XAU/USD M30. سأرسل النتائج عند اكتماله.")
         elif command == "/testalert":
             core.send(chat_id, f"🔔 اختبار التنبيه — {core.APP_NAME} / Structural Breakout Retest")
         else:
