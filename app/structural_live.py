@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from fastapi import BackgroundTasks, Request
 from app import math_flow as core
-from app.strategy_lab import _signals
+from app.structural_signals import signals as _structural_signals
 
 SL_DISTANCE = 12.0
 TARGET_DISTANCES = (10.0, 15.0, 25.0)
@@ -181,7 +181,7 @@ def evaluate_structural_once():
 
     # Include the forming candle as the next bar so the final closed candle
     # is evaluated exactly like the backtest's signal candle (entry next open).
-    signals = _signals(closed + [current], "structural")
+    signals = _structural_signals(closed + [current])
     sig = signals[-2]
     candle = closed[-1]
     candle_key = datetime.fromtimestamp(candle["timestamp"], timezone.utc).isoformat()
