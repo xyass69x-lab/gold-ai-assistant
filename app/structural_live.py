@@ -307,8 +307,8 @@ def _expanded_backtest_signals(bars):
 def run_structural_backtest_job(chat_id):
     """One-year 2025 expanded breakout + retest backtest; live strategy unchanged."""
     try:
-        # Backtest-only TP1 experiment: 8 dollars; live strategy remains unchanged.
-        backtest_targets = (8.0, 15.0, 25.0)
+        # Backtest-only target experiment: $4/$6/$8; live strategy remains unchanged.
+        backtest_targets = (4.0, 6.0, 8.0)
         bars = _fetch_backtest_year_bars(2025)
         detected = _expanded_backtest_signals(bars)
         trades = []
@@ -382,7 +382,7 @@ def run_structural_backtest_job(chat_id):
             f"Net: {net:+.2f}$ | PF: {(gross_profit / gross_loss if gross_loss else 0):.2f}\n"
             f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net / len(trades):+.2f}$\n"
             "القواعد: دخول افتتاح الشمعة التالية، 3 أجزاء متساوية، وقف ثابت 12$، "
-            "أهداف 8$/15$/25$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
+            "أهداف 4$/6$/8$، أولوية الوقف عند تلامس الوقف والهدف في الشمعة نفسها، "
             "حد أقصى 24 شمعة. دون سبريد أو انزلاق أو عمولة."
         )
         core.send(chat_id, msg)
