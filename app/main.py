@@ -280,10 +280,10 @@ async def telegram_webhook(request: Request):
             reply = (
                 "مرحباً بك في Gold AI Assistant 🟡\n"
                 "تم ربط المحادثة بنجاح. ستصلك هنا إشعارات إشارات الذهب عند توفرها.\n"
-                "الأوامر المتاحة: /status و /trades و /backtest و /help"
+                "الأوامر المتاحة: /status و /trades و /help"
             )
         elif command == "/help":
-            reply = "هذا البوت يرسل إشعارات تحليل الذهب فقط، ولا ينفذ صفقات. الأوامر: /status للحالة، /trades للصفقات النشطة، /backtest للاختبار المرجعي، /precision_test لاختبار YASS Precision Engine البحثي، /testalert لاختبار التنبيه."
+            reply = "هذا البوت يرسل إشعارات تحليل الذهب فقط، ولا ينفذ صفقات. الأوامر: /status للحالة، /trades للصفقات النشطة، /testalert لاختبار التنبيه."
         elif command == "/status":
             state = ENGINE_STATE.get("status", "unknown")
             detail = ENGINE_STATE.get("message", "")
@@ -311,12 +311,6 @@ async def telegram_webhook(request: Request):
             )
         elif command == "/trades":
             reply = active_trades_report()
-        elif command == "/precision_test":
-            try:
-                from app.precision_engine import run_report
-                reply = await asyncio.to_thread(run_report)
-            except Exception as exc:
-                reply = f"⚠️ تعذر إكمال اختبار YASS Precision Engine: {str(exc)[:250]}"
         else:
             return {"ok": True, "ignored": True}
         sent, note = telegram_send_to_chat(chat_id, reply)
