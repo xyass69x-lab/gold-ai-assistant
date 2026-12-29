@@ -217,7 +217,7 @@ def _help(chat_id):
         f"📊 {core.APP_NAME} — الاستراتيجية الحية الوحيدة\n"
         "Structural Breakout Retest | XAU/USD | M30\n"
         "/start ربط التنبيهات\n/status حالة المحرك\n/signal آخر إشارة محفوظة\n"
-        "/results حالة آخر صفقة وأهدافها\n/testalert اختبار وصول التنبيه\n"
+        "/results حالة آخر صفقة وأهدافها\n/structbacktest اختبار تاريخي لسنة 2025\n/testalert اختبار وصول التنبيه\n"
         "SL 120 نقطة ($12) | TP1 100 ($10) | TP2 150 ($15) | TP3 250 ($25)\n"
         "ثلث الصفقة عند كل هدف؛ الوقف ثابت. التنفيذ يدوي ولا يرسل البوت أوامر للوسيط.")
 
@@ -288,6 +288,7 @@ async def setup_structural_telegram():
             {"command": "status", "description": "حالة المحرك"},
             {"command": "signal", "description": "آخر إشارة"},
             {"command": "results", "description": "حالة الصفقة والأهداف"},
+            {"command": "structbacktest", "description": "اختبار تاريخي Structural لسنة 2025"},
             {"command": "testalert", "description": "اختبار وصول التنبيه"},
         ]})
         core.STATE["telegram"] = "configured"
