@@ -115,6 +115,7 @@ def run_backtest_suite(data=None):
         view["live_quote"] = {"price": entry, "bid": entry, "ask": entry, "age_seconds": 0}
 
         candidates = {}
+        snapshot = {}
         try:
             snapshot, signal = analyze_mtf(view, now)
             if signal:
