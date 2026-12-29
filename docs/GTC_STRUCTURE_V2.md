@@ -21,7 +21,7 @@ Confidence is an evidence score calculated after the M5 confirmation candle clos
 
 ## Backtest rules
 - The endpoint `/api/gtc/backtest` fetches the repository's historical OHLC dataset and runs GTC v2 only.
-- The first 70% of the chronological sample is reported as TRAIN; the final 30% is reported as OUT-OF-SAMPLE.
+- A minimum of 3000 closed M5 bars is required before the backtest will report results. The first 70% of the chronological sample is TRAIN; the final 30% is OUT-OF-SAMPLE.
 - Entries are at the next M5 open after confirmation.
 - If a stop and target are both touched in the same OHLC candle, the stop is counted first.
 - Only one GTC trade is held at a time; new entries are skipped until the prior trade exits.
