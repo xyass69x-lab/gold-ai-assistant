@@ -360,8 +360,8 @@ async def telegram_webhook(request: Request):
             reply = active_trades_report()
         elif command == "/backtest":
             try:
-                from app.backtest_mtf import run_backtest_report
-                reply = await asyncio.to_thread(run_backtest_report)
+                from app.backtest_suite import run_backtest_suite
+                reply = await asyncio.to_thread(run_backtest_suite)
             except Exception as exc:
                 reply = f"⚠️ تعذر إكمال الاختبار التاريخي: {str(exc)[:250]}"
         elif command == "/structural_fixed_test":
