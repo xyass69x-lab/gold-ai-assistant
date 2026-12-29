@@ -159,8 +159,8 @@ def _monitor_open_trade(bars_to_check):
                 conn.commit()
             remaining = 3 - sum(hits)
             core.broadcast(
-                f"⏳ STRUCTURAL — انتهاء مدة الصفقة ({MAX_HOLD_BARS} شمعة M30)\\n"
-                f"الاتجاه: {side} | إغلاق الجزء المتبقي: {remaining}/3 عند إغلاق الشمعة {_format_price(candle['close'])}.\\n"
+                f"⏳ STRUCTURAL — انتهاء مدة الصفقة ({MAX_HOLD_BARS} شمعة M30)\n"
+                f"الاتجاه: {side} | إغلاق الجزء المتبقي: {remaining}/3 عند إغلاق الشمعة {_format_price(candle['close'])}.\n"
                 "تم إغلاق متابعة الصفقة؛ لا تحريك للوقف."
             )
             return True
@@ -214,7 +214,7 @@ def evaluate_structural_once():
 
 def _help(chat_id):
     core.send(chat_id,
-        "📊 YASS MATH FLOW — الاستراتيجية الحية الوحيدة\n"
+        "📊 {APP_NAME} — الاستراتيجية الحية الوحيدة\n"
         "Structural Breakout Retest | XAU/USD | M30\n"
         "/start ربط التنبيهات\n/status حالة المحرك\n/signal آخر إشارة محفوظة\n"
         "/results حالة آخر صفقة وأهدافها\n/testalert اختبار وصول التنبيه\n"
@@ -257,7 +257,7 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
             else:
                 core.send(chat_id, "لا توجد صفقة مفتوحة حالياً.")
         elif command == "/testalert":
-            core.send(chat_id, "🔔 اختبار التنبيه — YASS MATH FLOW / Structural Breakout Retest")
+            core.send(chat_id, "🔔 اختبار التنبيه — {APP_NAME} / Structural Breakout Retest")
         else:
             core.send(chat_id, "الأمر غير معروف. أرسل /help.")
     except Exception as exc:
