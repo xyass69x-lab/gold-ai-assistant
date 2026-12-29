@@ -90,16 +90,20 @@ def run_backtest_suite(data=None):
     if len(bars) < 1000:
         return (f"⚠️ لا يمكن إجراء مقارنة مستقلة موثوقة: عينة M5 فيها {len(bars)} شمعة فقط؛ "
                 "نحتاج 1000 على الأقل، ويفضل 3000+ لتقسيم زمني.")
-    # MTF requires daily context. Fetch it separately; it is historical-only.
+    # MTF needs long daily context. Other strategies can still be tested
+    # independently if the daily provider is unavailable.
+    daily_warning = None
     try:
         end_date = datetime.fromtimestamp(int(data["h1"][-1]["timestamp"]), timezone.utc).date()
         start_date = end_date.replace(year=end_date.year - 2)
         data["d1"] = _fetch_timeframe("D1", start_date, end_date, max_days=31)
         data["m1"] = []
+        if len(data["d1"]) < 50:
+            raise ValueError(f"Only {len(data['d1'])} D1 bars")
     except Exception as exc:
-        return f"⚠️ تعذر تحميل بيانات D1 اللازمة لاختبار MTF: {type(exc).__name__}. لم تُصدر نتائج ناقصة."
-    if len(data["d1"]) < 50:
-        return "⚠️ بيانات D1 أقل من 50 شمعة؛ تم إيقاف الاختبار بدل إصدار نتائج مضللة."
+        data["d1"] = []
+        data["m1"] = []
+        daily_warning = f"MTF skipped: daily history unavailable ({type(exc).__name__})"
     split = int(len(bars) * TRAIN_FRACTION)
     names = ["MTF", "SCALP M5", "STRUCTURE M5", "GTC STRUCTURE"] + list(SCHOOL_NAMES)
     trades = {name: [] for name in names}
@@ -193,11 +197,15 @@ def run_backtest_suite(data=None):
         f"M5={len(data['m5'])} | M15={len(data['m15'])} | H1={len(data['h1'])} | H4={len(data['h4'])} | D1={len(data['d1'])}",
         f"التقسيم الزمني: أول 70% تطوير حتى {datetime.fromtimestamp(bars[split]['timestamp'], timezone.utc).strftime('%Y-%m-%d')}، وآخر 30% اختبار OOS مستقل.",
         "كل استراتيجية تُحسب منفردة؛ الصفقة لا تُنسب إلى استراتيجية أخرى. الدخول افتتاح شمعة M5 التالية.",
+        *([f"تنبيه بيانات: {daily_warning}"] if daily_warning else []),
         "المحاكاة: وقف الخسارة يُحتسب أولاً إذا لمس الوقف والهدف في الشمعة نفسها؛ لا سبريد أو انزلاق أو عمولة.",
         "المدارس الست تستخدم وقف 1.5×ATR(M15) وهدف 2R موحدين للمقارنة فقط؛ هذا ليس نظام أهدافها الحي.",
         "",
     ]
     for name in names:
+        if name == "MTF" and daily_warning:
+            lines.extend(["【MTF】", "لم يُختبر: بيانات D1 غير كافية/غير متاحة.", ""])
+            continue
         lines.extend(_format(name, trades[name], split))
         lines.append(f"إشارات تعذر تقييمها/بيانات غير كافية: {skipped[name]}")
         lines.append("")
