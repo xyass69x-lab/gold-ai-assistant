@@ -223,15 +223,31 @@ def _fetch_backtest_year_bars(year=2025):
     cursor = start
     while cursor < finish:
         end = min(cursor + timedelta(days=55), finish)
-        response = core.requests.get(core.API_URL, params={
+        params = {
             "symbol": "XAU/USD", "interval": "30min", "outputsize": 5000,
             "timezone": "UTC", "order": "ASC",
             "start_date": cursor.strftime("%Y-%m-%d %H:%M:%S"),
             "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
             "apikey": core.TWELVE_KEY,
-        }, timeout=45)
-        if response.status_code == 429:
-            raise RuntimeError("Twelve Data rate limit (429) أثناء جلب بيانات الاختبار")
+        }
+        # Twelve Data may temporarily throttle historical requests. Retry the
+        # same window with backoff instead of failing the whole annual job.
+        response = None
+        for attempt in range(5):
+            response = core.requests.get(core.API_URL, params=params, timeout=45)
+            if response.status_code != 429:
+                break
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                wait_seconds = max(15, min(300, int(float(retry_after))))
+            except (TypeError, ValueError):
+                wait_seconds = min(180, 30 * (2 ** attempt))
+            if attempt == 4:
+                raise RuntimeError(
+                    "Twelve Data ما زال يرفض الطلبات (429) بعد 5 محاولات؛ "
+                    "قد يكون حد الخطة أو رصيد الطلبات مستنفداً. أعد المحاولة لاحقاً."
+                )
+            core.time.sleep(wait_seconds)
         response.raise_for_status()
         payload = response.json()
         if payload.get("status") == "error" or "values" not in payload:
@@ -246,6 +262,9 @@ def _fetch_backtest_year_bars(year=2025):
             except (KeyError, TypeError, ValueError):
                 continue
         cursor = end
+        # Space successful calls to avoid immediately hitting the per-minute cap.
+        if cursor < finish:
+            core.time.sleep(8)
     ordered = [bars[k] for k in sorted(bars)]
     if len(ordered) < 3000:
         raise RuntimeError(f"بيانات السنة غير مكتملة: تم استلام {len(ordered)} شمعة فقط")
