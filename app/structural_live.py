@@ -241,7 +241,7 @@ def _fetch_backtest_year_bars(year=2025):
                 ts = core.parse_time(item["datetime"])
                 op, hi, lo, cl = [float(item[k]) for k in ("open", "high", "low", "close")]
                 if min(op, hi, lo, cl) > 0 and hi >= max(op, lo, cl) and lo <= min(op, hi, cl):
-                    if datetime(year, 1, 1, tzinfo=timezone.utc).timestamp() <= ts < finish.timestamp():
+                    if start.timestamp() <= ts < finish.timestamp():
                         bars[ts] = {"timestamp": ts, "open": op, "high": hi, "low": lo, "close": cl}
             except (KeyError, TypeError, ValueError):
                 continue
@@ -259,8 +259,9 @@ def run_structural_backtest_job(chat_id):
         detected = _structural_signals(bars)
         trades = []
         next_available = 0
+        year_start_ts = datetime(2025, 1, 1, tzinfo=timezone.utc).timestamp()
         for i in range(len(bars) - 1):
-            if i < next_available or not detected[i]:
+            if bars[i]["timestamp"] < year_start_ts or i < next_available or not detected[i]:
                 continue
             side = detected[i]["side"]
             entry_i = i + 1
@@ -290,12 +291,6 @@ def run_structural_backtest_job(chat_id):
                     exit_reason = "TP3"
                     exit_i = j
                     break
-            else:
-                close = bars[exit_i]["close"]
-                direction = 1.0 if side == "BUY" else -1.0
-                for k in range(3):
-                    if not hit[k]:
-                        pnl += direction * (close - entry) / 3.0
             if exit_reason == "TIME":
                 close = bars[exit_i]["close"]
                 direction = 1.0 if side == "BUY" else -1.0
