@@ -531,3 +531,7 @@ async def telegram_webhook(request: Request, background_tasks: BackgroundTasks):
     except Exception:
         pass
     return {"ok":True}
+
+
+# The Render service currently imports app.math_flow:app. Install the Structural-only runtime hooks there.
+from app import structural_live as _structural_live  # noqa: E402,F401
