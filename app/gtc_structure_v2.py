@@ -56,9 +56,6 @@ def _valid_bar(bar):
         return False
 
 
-def _latest_closed(bars, close_at):
-    return [b for b in bars if float(b.get("timestamp", 0)) + close_at <= close_at] if False else bars
-
 
 def _analyze_closed(m5, m15, h1):
     """Analyze only supplied closed bars and return a confirmed M5 signal or None."""
