@@ -15,7 +15,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 load_dotenv()
 
-APP_NAME = "YASS MATH FLOW"
+APP_NAME = "YASS PRIME AI"
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TWELVE_KEY = os.getenv("TWELVE_DATA_API_KEY", "").strip()
 BASE_URL = os.getenv("RENDER_EXTERNAL_URL", "https://gold-ai-assistant.onrender.com").rstrip("/")
