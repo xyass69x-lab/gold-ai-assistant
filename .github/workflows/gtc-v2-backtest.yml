@@ -1,0 +1,53 @@
+name: GTC Structure v2 independent backtest
+
+on:
+  push:
+    branches: ["feature/gtc-structure-v2-research"]
+    paths:
+      - "app/gtc_structure_v2.py"
+      - "app/gtc_structure_v2_backtest.py"
+      - "app/historical_data.py"
+      - "scripts/run_gtc_v2_backtest.py"
+      - ".github/workflows/gtc-v2-backtest.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gtc-v2-backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pytest
+      - name: Compile and run GTC v2 unit tests
+        env:
+          PYTHONPATH: .
+          DATABASE_PATH: /tmp/gtc-v2-tests/signals.db
+        run: |
+          python -m compileall -q app tests scripts
+          python -m pytest -q tests/test_gtc_structure_v2.py
+      - name: Fetch historical XAUUSD data and run independent GTC backtest
+        env:
+          PYTHONPATH: .
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          GTC_BACKTEST_COST_POINTS: "0"
+        run: |
+          set -o pipefail
+          mkdir -p reports
+          python scripts/run_gtc_v2_backtest.py | tee reports/gtc-structure-v2-backtest.json
+      - name: Upload GTC backtest report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gtc-structure-v2-backtest
+          path: reports/gtc-structure-v2-backtest.json
+          if-no-files-found: ignore
+          retention-days: 14
