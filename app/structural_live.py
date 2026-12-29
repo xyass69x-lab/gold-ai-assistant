@@ -273,9 +273,8 @@ async def setup_structural_telegram():
         core.STATE["telegram"] = "TELEGRAM_BOT_TOKEN missing"
         return
     try:
-        # Telegram webhook and command menu are owned by the YASS MATH FLOW runtime.\n        core.tg("setMyName", {"name": core.APP_NAME})
-        core.tg("setMyDescription", {"description": "إشارات Structural Breakout Retest للذهب XAU/USD مع دخول ووقف وثلاثة أهداف ثابتة."})
-        core.tg("setMyShortDescription", {"short_description": "Structural Breakout Retest — إشارات الذهب"})
+        # Telegram identity, webhook and command menu are owned exclusively by YASS MATH FLOW.
+        pass
         core.STATE["telegram"] = "configured"
     except Exception as exc:
         core.STATE["telegram"] = str(exc)[:180]
