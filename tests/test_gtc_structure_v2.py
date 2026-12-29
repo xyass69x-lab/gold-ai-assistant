@@ -53,15 +53,15 @@ class GTCStructureV2Tests(unittest.TestCase):
         m5 = [{
             "timestamp": start + i * 300, "open": 2000.0,
             "high": 2001.0, "low": 1999.0, "close": 2000.0,
-        } for i in range(600)]
+        } for i in range(3200)]
         m15 = [{
             "timestamp": start + i * 900, "open": 2000.0,
             "high": 2001.0, "low": 1999.0, "close": 2000.0,
-        } for i in range(200)]
+        } for i in range(1100)]
         h1 = [{
             "timestamp": start + i * 3600, "open": 2000.0,
             "high": 2001.0, "low": 1999.0, "close": 2000.0,
-        } for i in range(60)]
+        } for i in range(300)]
         result = run_gtc_backtest({"m5": m5, "m15": m15, "h1": h1, "source": "unit-test"})
         self.assertEqual(result["full"]["trades"], 0)
         self.assertEqual(result["settings"]["partial_per_target_pct"], 50)
