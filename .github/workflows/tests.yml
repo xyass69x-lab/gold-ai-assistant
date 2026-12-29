@@ -2,7 +2,7 @@ name: Python tests
 
 on:
   push:
-    branches: ["main", "autonomous-gold-engine", "feature/multi-timeframe-engine", "feature/confirmation-confluence-tp3"]
+    branches: ["main", "autonomous-gold-engine", "feature/multi-timeframe-engine", "feature/confirmation-confluence-tp3", "feature/gtc-structure-v2-research"]
   pull_request:
     branches: ["main"]
 
