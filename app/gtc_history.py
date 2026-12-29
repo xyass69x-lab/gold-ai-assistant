@@ -26,7 +26,7 @@ def _fetch(interval: str, minimum: int):
     bars, seen = [], set()
     for row in payload.get("values", []):
         try:
-            stamp = int(datetime.fromisoformat(str(row["datetime"]).replace("Z","+00:00")).replace(tzinfo=timezone.utc) .timestamp()) if False else int(datetime.strptime(row["datetime"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+            stamp = int(datetime.fromisoformat(str(row["datetime"]).replace("Z", "+00:00")).replace(tzinfo=timezone.utc).timestamp())
             op, hi, lo, cl = (float(row[k]) for k in ("open","high","low","close"))
             if not all(math.isfinite(v) and v > 0 for v in (op,hi,lo,cl)) or hi < max(op,cl,lo) or lo > min(op,cl,hi) or stamp in seen:
                 continue
