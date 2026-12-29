@@ -12,14 +12,6 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from app.quant_engine import analyze as quant_analyze, run_quant_backtest, run_quant_diagnostics
-from app.orderflow_sources import run_free_source_check
-from app.strategy_lab import run_three_strategy_backtest
-from app.math_flow_m5_m15 import run as run_m15_backtest
-from app.strategy_lab_phase2 import run_phase2_grid, run_asian_latest_completed_day, run_asian_week, run_structural_oos_audit
-from app.ny_compression import fetch_live_m5_bars, analyze_live as analyze_ny_live, run_research as run_ny_research
-from app.fib_supply_demand import run_fib_supply_demand_backtest
-from app.amd_ifvg_strategy import run_backtest as run_amd_ifvg_backtest
 
 load_dotenv()
 
