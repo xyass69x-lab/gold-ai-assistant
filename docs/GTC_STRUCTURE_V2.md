@@ -27,3 +27,6 @@ Confidence is an evidence score calculated after the M5 confirmation candle clos
 - Only one GTC trade is held at a time; new entries are skipped until the prior trade exits.
 - Spread, slippage, commission and news effects are not included in the base run. A configurable cost in points can be supplied to the endpoint.
 - This is a research implementation and is not enabled on the production/main branch by this change.
+
+
+The isolated GitHub Actions workflow `.github/workflows/gtc-v2-backtest.yml` runs unit tests and the full historical backtest on research-branch updates. It uploads the JSON report as a workflow artifact.
