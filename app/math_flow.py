@@ -117,197 +117,24 @@ def atr(bars, period=14):
     return out
 
 
-def fetch_adamas_brain_bars(target_bars=20000):
-    """Fetch up to target_bars closed M30 candles in <=5000-point historical pages.
-    Isolated research fetch; does not alter the live candle cache.
-    """
-    global COOLDOWN_UNTIL
-    if time.time() < COOLDOWN_UNTIL:
-        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
-    if not TWELVE_KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
-
-    collected = {}
-    end_date = None
-    pages = (int(target_bars) + 4999) // 5000
-    for page in range(pages):
-        params = {
-            "symbol": "XAU/USD", "interval": "30min", "outputsize": 5000,
-            "timezone": "UTC", "apikey": TWELVE_KEY,
-        }
-        if end_date:
-            params["end_date"] = end_date
-        try:
-            response = requests.get(API_URL, params=params, timeout=45)
-            if response.status_code == 429:
-                COOLDOWN_UNTIL = time.time() + 1800
-                raise RuntimeError("Twelve Data أعاد 429؛ أوقفنا جلب العينة لمدة 30 دقيقة")
-            response.raise_for_status()
-            payload = response.json()
-        except requests.RequestException as exc:
-            raise RuntimeError(f"تعذر جلب صفحة تاريخية {page+1}: {str(exc)[:160]}")
-        if payload.get("status") == "error" or "values" not in payload:
-            raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير التاريخ"))[:160])
-
-        page_timestamps = []
-        now = int(time.time())
-        for item in payload["values"]:
-            try:
-                o, h, low, close = [float(item[k]) for k in ("open", "high", "low", "close")]
-                if min(o, h, low, close) <= 0 or h < max(o, low, close) or low > min(o, h, close):
-                    continue
-                ts = parse_time(item["datetime"])
-                if ts + 1800 <= now:
-                    collected[ts] = {"timestamp": ts, "open": o, "high": h, "low": low, "close": close}
-                    page_timestamps.append(ts)
-            except (KeyError, TypeError, ValueError):
-                continue
-
-        if len(collected) >= target_bars or len(page_timestamps) < 2:
-            break
-        oldest = min(page_timestamps)
-        end_date = datetime.fromtimestamp(oldest - 1800, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        if page + 1 < pages:
-            time.sleep(8)  # Keep paged history requests below common per-minute limits.
-
-    bars = [collected[k] for k in sorted(collected)]
-    if len(bars) < MIN_BARS:
-        raise RuntimeError(f"البيانات التاريخية غير كافية: {len(bars)} شمعة مغلقة")
-    return bars[-target_bars:]
+def fetch_adamas_brain_bars(*args, **kwargs):
+    """Disabled legacy data loader; live M30/M5 fetchers are owned by structural_live/quick_trade_m5."""
+    raise RuntimeError("تم تعطيل جلب البيانات البحثي القديم؛ المتاح فقط جلب M30 وM5 الحي.")
 
 
-
-def fetch_adamas_timeframe_bars(interval, candle_seconds, target_bars=10000):
-    """Fetch authentic closed M15/M5 XAUUSD bars for isolated research."""
-    global COOLDOWN_UNTIL
-    if interval not in ("15min", "5min") or candle_seconds not in (900, 300):
-        raise ValueError("Unsupported ADAMAS lower timeframe")
-    if time.time() < COOLDOWN_UNTIL:
-        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
-    if not TWELVE_KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
-    collected, end_date = {}, None
-    for page in range((int(target_bars) + 4999) // 5000):
-        params = {"symbol":"XAU/USD", "interval":interval, "outputsize":5000,
-                  "timezone":"UTC", "apikey":TWELVE_KEY}
-        if end_date:
-            params["end_date"] = end_date
-        try:
-            response = requests.get(API_URL, params=params, timeout=45)
-            if response.status_code == 429:
-                COOLDOWN_UNTIL = time.time() + 1800
-                raise RuntimeError("Twelve Data أعاد 429؛ أوقفنا الجلب 30 دقيقة")
-            response.raise_for_status()
-            payload = response.json()
-        except requests.RequestException as exc:
-            raise RuntimeError(f"تعذر جلب {interval}: {str(exc)[:160]}")
-        if payload.get("status") == "error" or "values" not in payload:
-            raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير التاريخ"))[:160])
-        page_ts, now = [], int(time.time())
-        for item in payload["values"]:
-            try:
-                o,h,lo,c = [float(item[k]) for k in ("open","high","low","close")]
-                ts = parse_time(item["datetime"])
-                if min(o,h,lo,c) > 0 and h >= max(o,lo,c) and lo <= min(o,h,c) and ts+candle_seconds <= now:
-                    collected[ts] = {"timestamp":ts,"open":o,"high":h,"low":lo,"close":c}
-                    page_ts.append(ts)
-            except (KeyError, TypeError, ValueError):
-                continue
-        if len(collected) >= target_bars or len(page_ts) < 2:
-            break
-        end_date = datetime.fromtimestamp(min(page_ts)-candle_seconds, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-        if page + 1 < (int(target_bars) + 4999) // 5000:
-            time.sleep(8)
-    bars = [collected[k] for k in sorted(collected)]
-    if len(bars) < 1000:
-        raise RuntimeError(f"بيانات {interval} غير كافية: {len(bars)} شمعة مغلقة")
-    return bars[-target_bars:]
-
-def fetch_backtest_bars():
-    """Fetch a longer, isolated historical sample for diagnostics; live engine keeps fetch_bars()."""
-    global COOLDOWN_UNTIL
-    if time.time() < COOLDOWN_UNTIL:
-        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-time.time())}s remaining")
-    if not TWELVE_KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
-    try:
-        r = requests.get(API_URL, params={"symbol":"XAU/USD","interval":"30min",
-            "outputsize":5000,"timezone":"UTC","apikey":TWELVE_KEY}, timeout=45)
-        if r.status_code == 429:
-            COOLDOWN_UNTIL = time.time() + 1800
-            raise RuntimeError("Twelve Data أعاد 429؛ إيقاف الطلبات لمدة 30 دقيقة لتجنب زيادة الضغط")
-        r.raise_for_status()
-        payload = r.json()
-    except requests.RequestException as e:
-        raise RuntimeError(f"تعذر جلب تاريخ XAU/USD للاختبار: {str(e)[:180]}")
-    if payload.get("status") == "error" or "values" not in payload:
-        raise RuntimeError("Twelve Data: " + str(payload.get("message", "تعذر توفير عينة تاريخية موسعة"))[:180])
-    bars = []
-    now = int(time.time())
-    for x in payload["values"]:
-        try:
-            o, h, l, c = [float(x[k]) for k in ("open", "high", "low", "close")]
-            if min(o, h, l, c) <= 0 or h < max(o, l, c) or l > min(o, h, c):
-                continue
-            ts = parse_time(x["datetime"])
-            if ts + 1800 <= now:
-                bars.append({"timestamp": ts, "open": o, "high": h, "low": l, "close": c})
-        except (KeyError, TypeError, ValueError):
-            continue
-    bars.sort(key=lambda x: x["timestamp"])
-    bars = list({b["timestamp"]: b for b in bars}.values())
-    if len(bars) < MIN_BARS:
-        raise RuntimeError(f"البيانات التاريخية المتاحة غير كافية: {len(bars)} شمعة مغلقة")
-    return bars
+def fetch_adamas_timeframe_bars(*args, **kwargs):
+    """Disabled legacy data loader; live M30/M5 fetchers are owned by structural_live/quick_trade_m5."""
+    raise RuntimeError("تم تعطيل جلب البيانات البحثي القديم؛ المتاح فقط جلب M30 وM5 الحي.")
 
 
-def fetch_bars(force=False):
-    global COOLDOWN_UNTIL
-    now = time.time()
-    if not force and CACHE["bars"] and now - CACHE["at"] < CACHE_SECONDS:
-        return CACHE["bars"]
-    if now < COOLDOWN_UNTIL:
-        raise RuntimeError(f"Twelve Data rate-limit cooldown: {int(COOLDOWN_UNTIL-now)}s remaining")
-    if not TWELVE_KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في إعدادات Render")
-    try:
-        r = requests.get(API_URL, params={"symbol":"XAU/USD","interval":"30min",
-            "outputsize":500,"timezone":"UTC","apikey":TWELVE_KEY}, timeout=20)
-        if r.status_code == 429:
-            COOLDOWN_UNTIL = time.time() + 1800
-            raise RuntimeError("Twelve Data أعاد 429؛ إيقاف الطلبات لمدة 30 دقيقة لتجنب زيادة الضغط")
-        r.raise_for_status()
-        payload = r.json()
-    except requests.RequestException as e:
-        raise RuntimeError(f"تعذر جلب بيانات XAU/USD: {str(e)[:180]}")
-    if payload.get("status") == "error" or "values" not in payload:
-        raise RuntimeError("Twelve Data: " + str(payload.get("message", "استجابة بيانات غير مكتملة"))[:180])
-    bars = []
-    for x in payload["values"]:
-        try:
-            o,h,l,c = [float(x[k]) for k in ("open","high","low","close")]
-            if min(o,h,l,c) <= 0 or h < max(o,l,c) or l > min(o,h,c):
-                continue
-            bar = {"timestamp":parse_time(x["datetime"]),"open":o,"high":h,"low":l,"close":c}
-            try:
-                if x.get("volume") not in (None, "", "null"):
-                    bar["volume"] = float(x["volume"])
-            except (TypeError, ValueError):
-                pass
-            bars.append(bar)
-        except (KeyError,TypeError,ValueError):
-            continue
-    bars.sort(key=lambda x:x["timestamp"])
-    uniq = {b["timestamp"]:b for b in bars}
-    bars = list(uniq.values())
-    # Ignore the still-forming 30-minute candle.
-    cutoff = int(time.time()) - 1800
-    bars = [b for b in bars if b["timestamp"] + 1800 <= int(time.time())]
-    if len(bars) < MIN_BARS:
-        raise RuntimeError(f"الشموع المغلقة غير كافية: {len(bars)} من {MIN_BARS}")
-    CACHE.update({"at":time.time(),"bars":bars})
-    COOLDOWN_UNTIL = 0.0
-    return bars
+def fetch_backtest_bars(*args, **kwargs):
+    """Disabled legacy data loader; live M30/M5 fetchers are owned by structural_live/quick_trade_m5."""
+    raise RuntimeError("تم تعطيل جلب البيانات البحثي القديم؛ المتاح فقط جلب M30 وM5 الحي.")
+
+
+def fetch_bars(*args, **kwargs):
+    """Disabled legacy data loader; live M30/M5 fetchers are owned by structural_live/quick_trade_m5."""
+    raise RuntimeError("تم تعطيل جلب البيانات البحثي القديم؛ المتاح فقط جلب M30 وM5 الحي.")
 
 
 def analyze(bars, min_score=None, enhanced_confirmation=False):
