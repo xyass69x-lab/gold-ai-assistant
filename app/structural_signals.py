@@ -3,7 +3,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from app.quant_engine import ema, atr
 
-MIN_BARS = 220
+MIN_BARS = 190
 
 
 def signals(bars):
