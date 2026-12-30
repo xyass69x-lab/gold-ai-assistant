@@ -159,7 +159,9 @@ def _alert_trade_open(trade):
     side = "شراء 🟢 BUY" if trade["side"] == "BUY" else "بيع 🔴 SELL"
     core.broadcast(
         f"🚨 {STRATEGY_NAME}\n━━━━━━━━━━━━━━━━━━\n"
-        f"الأصل: XAU/USD | الإطار: M30\nالاتجاه: {side}\n"
+        f"الأصل: XAU/USD | الإطار: M30\n"
+        f"{'⚡ إشارة مبكرة أثناء تكوّن الشمعة\n' if trade.get('early') else '✅ تأكيد بعد إغلاق الشمعة\n'}"
+        f"الاتجاه: {side}\n"
         f"الدخول: {_format_price(trade['entry'])}\n"
         f"وقف الخسارة: {_format_price(trade['stop'])} (12.00$)\n"
         f"TP1: {_format_price(trade['tp1'])} (10.00$) — ثلث الصفقة\n"
@@ -321,7 +323,10 @@ def evaluate_structural_once():
     stop = entry - SL_DISTANCE if side == "BUY" else entry + SL_DISTANCE
     targets = ([entry + x for x in TARGET_DISTANCES] if side == "BUY"
                else [entry - x for x in TARGET_DISTANCES])
-    trade = {"signal_candle": signal_key, "entry_candle_ts": current["timestamp"], "side": side,
+    # M30 OHLC cannot separate pre-entry and post-entry extremes inside the same candle.
+    # For an early entry, begin OHLC trade monitoring from the next full M30 candle.
+    monitor_start_ts = current["timestamp"] + 1800 if early else current["timestamp"]
+    trade = {"signal_candle": signal_key, "entry_candle_ts": monitor_start_ts, "side": side,
              "entry": entry, "stop": stop, "tp1": targets[0], "tp2": targets[1], "tp3": targets[2],
              "early": early}
     with closing(core.db()) as conn:
