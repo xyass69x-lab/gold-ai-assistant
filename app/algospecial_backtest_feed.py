@@ -1,0 +1,1 @@
+"""AlgoSpecial historical XAUUSD M30 source boundary for backtests only.\n\nThe backtest loader is in structural_live._fetch_backtest_year_bars. This module\nis deliberately not imported by either live signal loop.\n"""\n\nPROVIDER = \"AlgoSpecial\"\nPURPOSE = \"historical_backtest_only\"\nLIVE_FEED_ENABLED = False\n
