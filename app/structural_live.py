@@ -665,3 +665,7 @@ for route in core.app.routes:
         break
 
 app = core.app
+
+
+# Register the independent M5 quick-trade signal stream alongside the M30 engine.
+from app import quick_trade_m5  # noqa: E402,F401
