@@ -212,98 +212,65 @@ def evaluate_structural_once():
     return None
 
 
-def _fetch_backtest_year_bars(year=2025):
-    """Fetch historical M30 candles in bounded two-month windows."""
-    if not core.TWELVE_KEY:
-        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في Render")
+def _fetch_backtest_year_bars(year=2026):
+    """Fetch M30 historical bars from AlgoSpecial for backtesting only.
+
+    The free preview is limited to 31 days and 2,000 rows per request.
+    Requests are chunked to 30 days. Provider timestamps are broker-server time;
+    they are treated as a consistent timeline because this strategy has no
+    time-of-day/session filter. This function is not used by the live engine.
+    """
     from datetime import timedelta
+    import requests
+
     start = datetime(year - 1, 12, 1, tzinfo=timezone.utc)
-    finish = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    # The published XAUUSD catalogue currently ends on 2026-10-30.
+    # Report a partial-year sample honestly rather than imply full-year coverage.
+    provider_end = datetime(2026, 10, 31, tzinfo=timezone.utc)
+    finish = min(datetime(year + 1, 1, 1, tzinfo=timezone.utc), provider_end)
+    if finish <= datetime(year, 1, 1, tzinfo=timezone.utc):
+        raise RuntimeError("AlgoSpecial لا يحتوي بيانات ضمن سنة الاختبار المطلوبة")
+    url = "https://www.algospecial.com/api/ohlc.php"
     bars = {}
     cursor = start
     while cursor < finish:
-        end = min(cursor + timedelta(days=55), finish)
+        end = min(cursor + timedelta(days=30), finish)
         params = {
-            "symbol": "XAU/USD", "interval": "30min", "outputsize": 5000,
-            "timezone": "UTC", "order": "ASC",
-            "start_date": cursor.strftime("%Y-%m-%d %H:%M:%S"),
-            "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
-            "apikey": core.TWELVE_KEY,
+            "symbol": "XAUUSD", "tf": "M30",
+            "from": cursor.strftime("%Y-%m-%d"),
+            "to": (end - timedelta(seconds=1)).strftime("%Y-%m-%d"),
+            "format": "json",
         }
-        # Twelve Data may temporarily throttle historical requests. Retry the
-        # same window with backoff instead of failing the whole annual job.
-        response = None
-        for attempt in range(5):
-            response = core.requests.get(core.API_URL, params=params, timeout=45)
-            if response.status_code != 429:
-                break
-            retry_after = response.headers.get("Retry-After", "")
-            try:
-                wait_seconds = max(15, min(300, int(float(retry_after))))
-            except (TypeError, ValueError):
-                wait_seconds = min(180, 30 * (2 ** attempt))
-            if attempt == 4:
-                raise RuntimeError(
-                    "Twelve Data ما زال يرفض الطلبات (429) بعد 5 محاولات؛ "
-                    "قد يكون حد الخطة أو رصيد الطلبات مستنفداً. أعد المحاولة لاحقاً."
-                )
-            core.time.sleep(wait_seconds)
+        response = requests.get(url, params=params, timeout=45)
+        if response.status_code == 429:
+            retry_after = response.headers.get("Retry-After", "60")
+            raise RuntimeError(f"AlgoSpecial rate limit (429); retry after {retry_after}s")
         response.raise_for_status()
         payload = response.json()
-        if payload.get("status") == "error" or "values" not in payload:
-            raise RuntimeError("Twelve Data: " + str(payload.get("message", "بيانات الاختبار غير متاحة"))[:160])
-        for item in payload["values"]:
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            raise RuntimeError("AlgoSpecial: استجابة OHLC غير صالحة أو لا تحتوي data")
+        for item in rows:
             try:
-                ts = core.parse_time(item["datetime"])
-                op, hi, lo, cl = [float(item[k]) for k in ("open", "high", "low", "close")]
-                if min(op, hi, lo, cl) > 0 and hi >= max(op, lo, cl) and lo <= min(op, hi, cl):
-                    if start.timestamp() <= ts < finish.timestamp():
-                        bars[ts] = {"timestamp": ts, "open": op, "high": hi, "low": lo, "close": cl}
-            except (KeyError, TypeError, ValueError):
+                raw_ts = str(item["Timestamp"])
+                ts_dt = datetime.strptime(raw_ts, "%Y.%m.%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                ts = int(ts_dt.timestamp())
+                op, hi, lo, cl = [float(item[k]) for k in ("Open", "High", "Low", "Close")]
+                if min(op, hi, lo, cl) <= 0 or hi < max(op, lo, cl) or lo > min(op, hi, cl):
+                    continue
+                if start.timestamp() <= ts < finish.timestamp():
+                    bars[ts] = {"timestamp": ts, "open": op, "high": hi, "low": lo, "close": cl}
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
         cursor = end
-        # Space successful calls to avoid immediately hitting the per-minute cap.
-        if cursor < finish:
-            core.time.sleep(8)
+        core.time.sleep(1)
+
     ordered = [bars[k] for k in sorted(bars)]
     if len(ordered) < 3000:
-        raise RuntimeError(f"بيانات السنة غير مكتملة: تم استلام {len(ordered)} شمعة فقط")
+        raise RuntimeError(f"AlgoSpecial M30 history insufficient: {len(ordered)} valid bars")
+    gaps = sum(1 for left, right in zip(ordered, ordered[1:]) if right["timestamp"] - left["timestamp"] > 5400)
+    print(f"M30 BACKTEST DATA SOURCE: AlgoSpecial | {len(ordered)} bars | {datetime.fromtimestamp(ordered[0]['timestamp'], timezone.utc).date()} to {datetime.fromtimestamp(ordered[-1]['timestamp'], timezone.utc).date()} | large gaps={gaps} | historical only")
     return ordered
-
-
-def _expanded_backtest_signals(bars):
-    """Backtest-only expansion: confirmed range breakouts plus retests."""
-    from app.quant_engine import atr
-    av = atr(bars)
-    out = [None] * len(bars)
-    # Preserve the currently adopted retest signals as one entry family.
-    retests = _structural_signals(bars)
-    for i in range(len(bars)):
-        if retests[i]:
-            out[i] = retests[i]
-    # Add a second entry family for a candle that itself closes beyond the
-    # prior 20-candle range with directional confirmation.
-    for i in range(max(core.MIN_BARS, 22), len(bars) - 1):
-        if out[i] or av[i] is None or av[i] <= 0:
-            continue
-        b = bars[i]
-        level_hi = max(x["high"] for x in bars[i - 20:i])
-        level_lo = min(x["low"] for x in bars[i - 20:i])
-        side = None
-        if b["close"] > level_hi and b["close"] > b["open"]:
-            side = "BUY"
-            risk = max(1.2 * av[i], b["close"] - level_hi + .10 * av[i])
-        elif b["close"] < level_lo and b["close"] < b["open"]:
-            side = "SELL"
-            risk = max(1.2 * av[i], level_lo - b["close"] + .10 * av[i])
-        else:
-            continue
-        if risk <= 3.0 * av[i]:
-            out[i] = {"side": side, "risk": risk, "price": b["close"],
-                      "atr": av[i], "setup": "BREAKOUT"}
-    return out
-
-
 
 def _fetch_m5_backtest_bars(year=2026):
     """Fetch M5 history with fewer, slower requests and patient 429 recovery."""
