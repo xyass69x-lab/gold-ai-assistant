@@ -436,13 +436,23 @@ def run_m5_backtest_job(chat_id):
         buys = sum(t["side"] == "BUY" for t in trades)
         tp = sum(t["outcome"] == "TP" for t in trades)
         sl = sum(t["outcome"] == "SL" for t in trades)
-        timed = sum(t["outcome"] == "TIME" for t in trades)
+        timed_trades = [t for t in trades if t["outcome"] == "TIME"]
+        timed_positive = sum(t["pnl"] > 0 for t in timed_trades)
+        timed_negative = sum(t["pnl"] < 0 for t in timed_trades)
+        timed_flat = len(timed_trades) - timed_positive - timed_negative
+        timed_net = sum(t["pnl"] for t in timed_trades)
+        timed_avg = timed_net / len(timed_trades) if timed_trades else 0.0
+        timed_best = max((t["pnl"] for t in timed_trades), default=0.0)
+        timed_worst = min((t["pnl"] for t in timed_trades), default=0.0)
         core.send(chat_id,
             "🧪 YASS PRIME AI — M5 BREAKOUT/RETEST SETUP\\n"
             "اختبار 2026 | XAU/USD | M5 مع فلتر اتجاه M30 (EMA20/EMA50)\\n"
             f"الشموع: {len(bars)} | الصفقات: {len(trades)}\\n"
             f"BUY: {buys} | SELL: {len(trades)-buys}\\n"
-            f"TP (+8$): {tp} | SL (-7$): {sl} | خروج زمني: {timed}\\n"
+            f"TP (+8$): {tp} | SL (-7$): {sl} | خروج زمني: {len(timed_trades)}\\n"
+            f"تفصيل الخروج الزمني: رابحة {timed_positive} | خاسرة {timed_negative} | تعادل {timed_flat}\\n"
+            f"صافي صفقات TIME: {timed_net:+.2f}$ | متوسطها: {timed_avg:+.2f}$\\n"
+            f"أفضل TIME: {timed_best:+.2f}$ | أسوأ TIME: {timed_worst:+.2f}$\\n"
             f"Net: {net:+.2f}$ | PF: {(gp/gl if gl else (99.0 if gp else 0.0)):.2f}\\n"
             f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net/len(trades):+.2f}$\\n"
             "القواعد: إشارة Structural Retest على M5 مع اتجاه M30، دخول افتتاح الشمعة التالية، "
