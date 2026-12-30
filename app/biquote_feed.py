@@ -44,11 +44,16 @@ def fetch_closed_and_current(interval):
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     ordered = [rows[k] for k in sorted(rows)]
-    open_stamps = {
-        int(datetime.fromisoformat(str(item["openTime"]).replace("Z", "+00:00")).timestamp())
-        for item in bars
-        if item.get("isOpen") is True and item.get("openTime")
-    }
+    open_stamps = set()
+    for item in bars:
+        if item.get("isOpen") is True and item.get("openTime"):
+            try:
+                stamp = datetime.fromisoformat(
+                    str(item["openTime"]).replace("Z", "+00:00")
+                ).timestamp()
+                open_stamps.add(int(stamp))
+            except (TypeError, ValueError, OverflowError):
+                continue
     current = next((bar for bar in reversed(ordered) if bar["timestamp"] in open_stamps), None)
     closed = [
         bar for bar in ordered
