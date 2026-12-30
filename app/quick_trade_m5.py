@@ -138,6 +138,11 @@ def _monitor_open_trade(closed_bars):
                     (bar["timestamp"], core.now_iso(), trade_id))
                 conn.commit()
             return True
+        if not newly_hit:
+            with closing(core.db()) as conn:
+                conn.execute("UPDATE quick_m5_trades SET last_checked_ts=? WHERE id=?",
+                             (bar["timestamp"], trade_id))
+                conn.commit()
         bars_held = (bar["timestamp"] - entry_ts) // 300
         if bars_held >= MAX_HOLD_BARS - 1:
             remaining = 3 - sum(hits)
@@ -161,8 +166,9 @@ def evaluate_once():
     closed, current = _fetch_live_m5_bars()
     if _open_trade():
         _monitor_open_trade(closed)
-        if _open_trade():
-            return None
+        # Do not re-enter on a signal candle that may have formed while this
+        # quick trade was open; wait for the next newly closed M5 candle.
+        return None
 
     # The signal is the latest closed M5 candle; the next M5 candle's open
     # is the reference entry, matching the backtest's next-candle rule.
