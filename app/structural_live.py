@@ -223,7 +223,7 @@ def _monitor_open_trade(bars_to_check):
 
 
 def evaluate_structural_once():
-    global _LAST_SIGNAL_CANDLE
+    global _LAST_SIGNAL_CANDLE, _LAST_ANALYSIS_CANDLE
     closed, current = _fetch_live_bars()
 
     # Include the forming candle as the next bar so the final closed candle
