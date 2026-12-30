@@ -38,40 +38,39 @@ def _db_init():
 
 
 def _fetch_live_bars():
-    """Use Twelve Data first; fail over to BiQuote when the primary feed fails."""
-    if core.TWELVE_KEY:
+    """Return closed M30 candles plus the current candle (for its opening price and monitoring)."""
+    if not core.TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في Render")
+    response = core.requests.get(core.API_URL, params={
+        "symbol": "XAU/USD", "interval": "30min", "outputsize": 500,
+        "timezone": "UTC", "apikey": core.TWELVE_KEY,
+    }, timeout=20)
+    if response.status_code == 429:
+        raise RuntimeError("Twelve Data rate limit (429)")
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("status") == "error" or "values" not in payload:
+        raise RuntimeError("Twelve Data: " + str(payload.get("message", "بيانات غير متاحة"))[:160])
+    now = int(core.time.time())
+    rows = {}
+    for item in payload["values"]:
         try:
-            response = core.requests.get(core.API_URL, params={
-                "symbol": "XAU/USD", "interval": "30min", "outputsize": 500,
-                "timezone": "UTC", "apikey": core.TWELVE_KEY,
-            }, timeout=20)
-            response.raise_for_status()
-            payload = response.json()
-            if payload.get("status") == "error" or "values" not in payload:
-                raise RuntimeError("Twelve Data: " + str(payload.get("message", "بيانات غير متاحة"))[:160])
-            now = int(core.time.time())
-            rows = {}
-            for item in payload["values"]:
-                try:
-                    o, h, lo, c = [float(item[k]) for k in ("open", "high", "low", "close")]
-                    ts = core.parse_time(item["datetime"])
-                    if min(o, h, lo, c) <= 0 or h < max(o, lo, c) or lo > min(o, h, c):
-                        continue
-                    rows[ts] = {"timestamp": ts, "open": o, "high": h, "low": lo, "close": c}
-                except (KeyError, TypeError, ValueError):
-                    continue
-            ordered = [rows[k] for k in sorted(rows)]
-            closed = [b for b in ordered if b["timestamp"] + 1800 <= now]
-            current = next((b for b in reversed(ordered) if b["timestamp"] <= now < b["timestamp"] + 1800), None)
-            if len(closed) < core.MIN_BARS or current is None:
-                raise RuntimeError(f"Twelve Data M30 incomplete: {len(closed)} closed bars/current={current is not None}")
-            return closed, current
-        except Exception as primary_error:
-            print(f"M30 primary feed unavailable; trying BiQuote: {str(primary_error)[:180]}")
-    from app.biquote_feed import fetch_closed_and_current
-    closed, current = fetch_closed_and_current("30min")
-    print(f"M30 feed source: BiQuote fallback ({len(closed)} closed bars)")
+            o, h, lo, c = [float(item[k]) for k in ("open", "high", "low", "close")]
+            ts = core.parse_time(item["datetime"])
+            if min(o, h, lo, c) <= 0 or h < max(o, lo, c) or lo > min(o, h, c):
+                continue
+            rows[ts] = {"timestamp": ts, "open": o, "high": h, "low": lo, "close": c}
+        except (KeyError, TypeError, ValueError):
+            continue
+    ordered = [rows[k] for k in sorted(rows)]
+    closed = [b for b in ordered if b["timestamp"] + 1800 <= now]
+    current = next((b for b in reversed(ordered) if b["timestamp"] <= now < b["timestamp"] + 1800), None)
+    if len(closed) < core.MIN_BARS:
+        raise RuntimeError(f"شموع M30 المغلقة غير كافية: {len(closed)}")
+    if current is None:
+        raise RuntimeError("لم تتوفر شمعة M30 الحالية لتحديد افتتاح الدخول")
     return closed, current
+
 
 def _trade_row():
     with closing(core.db()) as conn:
