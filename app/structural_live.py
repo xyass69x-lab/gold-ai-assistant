@@ -233,8 +233,12 @@ def _fetch_backtest_year_bars(year=2026):
     url = "https://www.algospecial.com/api/ohlc.php"
     bars = {}
     cursor = start
+    chunk_number = 0
+    total_chunks = (finish - start).days // 30 + (1 if (finish - start).days % 30 else 0)
     while cursor < finish:
+        chunk_number += 1
         end = min(cursor + timedelta(days=30), finish)
+        print(f"M30 BACKTEST: requesting AlgoSpecial chunk {chunk_number}/{total_chunks} ({cursor.date()} to {(end - timedelta(days=1)).date()})", flush=True)
         params = {
             "symbol": "XAUUSD", "tf": "M30",
             "from": cursor.strftime("%Y-%m-%d"),
@@ -263,6 +267,7 @@ def _fetch_backtest_year_bars(year=2026):
             except (KeyError, TypeError, ValueError, OverflowError):
                 continue
         cursor = end
+        print(f"M30 BACKTEST: chunk {chunk_number}/{total_chunks} received {len(rows)} rows; {len(bars)} unique valid bars so far", flush=True)
         core.time.sleep(1)
 
     ordered = [bars[k] for k in sorted(bars)]
@@ -462,11 +467,17 @@ def run_m5_backtest_job(chat_id):
 
 def run_structural_backtest_job(chat_id):
     """One-year 2026 out-of-sample expanded breakout + retest backtest; live strategy unchanged."""
+    started_at = core.time.time()
+    print("M30 BACKTEST: task started; source=AlgoSpecial; year=2026", flush=True)
+    core.STATE["struct_backtest"] = {"status": "running", "started_at": core.now_iso()}
     try:
         # Backtest-only target experiment: $8/$15/$25; live strategy remains unchanged.
         backtest_targets = (8.0, 15.0, 25.0)
+        print("M30 BACKTEST: fetching historical bars", flush=True)
         bars = _fetch_backtest_year_bars(2026)
+        print(f"M30 BACKTEST: data ready; bars={len(bars)}; detecting signals", flush=True)
         detected = _expanded_backtest_signals(bars)
+        print(f"M30 BACKTEST: signal detection complete; signals={sum(1 for x in detected if x)}", flush=True)
         trades = []
         next_available = 0
         year_start_ts = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
@@ -542,7 +553,12 @@ def run_structural_backtest_job(chat_id):
             "حد أقصى 24 شمعة. دون سبريد أو انزلاق أو عمولة."
         )
         core.send(chat_id, msg)
+        elapsed = round(core.time.time() - started_at, 1)
+        core.STATE["struct_backtest"] = {"status": "completed", "finished_at": core.now_iso(), "elapsed_seconds": elapsed, "bars": len(bars), "trades": len(trades)}
+        print(f"M30 BACKTEST: completed in {elapsed}s; bars={len(bars)}; trades={len(trades)}", flush=True)
     except Exception as exc:
+        core.STATE["struct_backtest"] = {"status": "failed", "finished_at": core.now_iso(), "error": str(exc)[:220]}
+        print(f"M30 BACKTEST: failed: {type(exc).__name__}: {exc}", flush=True)
         core.send(chat_id, f"❌ تعذر إكمال اختبار خارج العينة 2026: {str(exc)[:220]}")
 
 def _help(chat_id):
