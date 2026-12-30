@@ -238,6 +238,32 @@ def _monitor_open_trade(bars_to_check):
     return True
 
 
+def _intrabar_signal(closed, current):
+    """Optional early M30 signal from the still-forming candle; regular closed-bar path remains intact."""
+    from app.quant_engine import ema, atr
+    bars = closed + [current]
+    i = len(bars) - 1
+    if i < 190 or i < 22:
+        return None
+    closes = [x["close"] for x in bars]
+    e20, e50 = ema(closes, 20), ema(closes, 50)
+    av = atr(bars)[i]
+    if av is None or av <= 0 or e20[i] is None or e50[i] is None:
+        return None
+    b, p = bars[i], bars[i - 1]
+    level_hi = max(x["high"] for x in bars[i - 21:i - 1])
+    level_lo = min(x["low"] for x in bars[i - 21:i - 1])
+    if p["close"] > level_hi and b["low"] <= level_hi + .20 * av and b["close"] > level_hi and b["close"] > b["open"]:
+        risk = max(1.2 * av, b["close"] - min(level_hi, b["low"]) + .10 * av)
+        if risk <= 3.0 * av:
+            return {"side": "BUY", "risk": risk, "price": b["close"], "atr": av}
+    if p["close"] < level_lo and b["high"] >= level_lo - .20 * av and b["close"] < level_lo and b["close"] < b["open"]:
+        risk = max(1.2 * av, max(level_lo, b["high"]) - b["close"] + .10 * av)
+        if risk <= 3.0 * av:
+            return {"side": "SELL", "risk": risk, "price": b["close"], "atr": av}
+    return None
+
+
 def evaluate_structural_once():
     global _LAST_SIGNAL_CANDLE, _LAST_ANALYSIS_CANDLE
     closed, current = _fetch_live_bars()
@@ -246,6 +272,7 @@ def evaluate_structural_once():
     # is evaluated exactly like the backtest's signal candle (entry next open).
     signals = _structural_signals(closed + [current])
     sig = signals[-2]
+    intrabar_sig = _intrabar_signal(closed, current)
     candle = closed[-1]
     candle_key = datetime.fromtimestamp(candle["timestamp"], timezone.utc).isoformat()
 
@@ -271,26 +298,43 @@ def evaluate_structural_once():
     core.STATE.update({"status": "running", "message": "Structural Breakout Retest يعمل على M30",
                        "last_check": core.now_iso(), "last_candle": candle_key,
                        "price": current["close"], "score": None, "factors": {}})
-    if not sig or candle_key == _LAST_SIGNAL_CANDLE:
+    # Preserve the original confirmed M30 close signal and its next-candle-open entry.
+    if sig and candle_key != _LAST_SIGNAL_CANDLE:
+        _LAST_SIGNAL_CANDLE = candle_key
+        side = sig["side"]
+        entry = float(current["open"])
+        signal_key = candle_key
+        early = False
+    elif intrabar_sig:
+        # Optional early path: trigger as soon as the forming M30 candle meets the same
+        # breakout/retest/risk checks. Entry is the observed live price, not candle open.
+        signal_key = datetime.fromtimestamp(current["timestamp"], timezone.utc).isoformat()
+        if signal_key == _LAST_SIGNAL_CANDLE:
+            return None
+        _LAST_SIGNAL_CANDLE = signal_key
+        side = intrabar_sig["side"]
+        entry = float(current["close"])
+        early = True
+    else:
         return None
-    _LAST_SIGNAL_CANDLE = candle_key
-    side = sig["side"]
-    entry = float(current["open"])
+
     stop = entry - SL_DISTANCE if side == "BUY" else entry + SL_DISTANCE
     targets = ([entry + x for x in TARGET_DISTANCES] if side == "BUY"
                else [entry - x for x in TARGET_DISTANCES])
-    trade = {"signal_candle": candle_key, "entry_candle_ts": current["timestamp"], "side": side,
-             "entry": entry, "stop": stop, "tp1": targets[0], "tp2": targets[1], "tp3": targets[2]}
+    trade = {"signal_candle": signal_key, "entry_candle_ts": current["timestamp"], "side": side,
+             "entry": entry, "stop": stop, "tp1": targets[0], "tp2": targets[1], "tp3": targets[2],
+             "early": early}
     with closing(core.db()) as conn:
         cur = conn.execute("""INSERT OR IGNORE INTO structural_trades
             (signal_candle, entry_candle_ts, side, entry, stop, tp1, tp2, tp3, created_at)
             VALUES (?,?,?,?,?,?,?,?,?)""",
-            (candle_key, current["timestamp"], side, entry, stop, *targets, core.now_iso()))
+            (signal_key, current["timestamp"], side, entry, stop, *targets, core.now_iso()))
         conn.commit()
         inserted = cur.rowcount == 1
     if inserted:
         _alert_trade_open(trade)
-        core.STATE["message"] = "تم إصدار إشارة Structural وإرسال الدخول والوقف والأهداف الثلاثة"
+        core.STATE["message"] = ("تم إصدار إشارة مبكرة داخل شمعة M30" if early else
+                                 "تم إصدار إشارة Structural مؤكدة بعد إغلاق M30")
         return trade
     return None
 
