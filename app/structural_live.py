@@ -306,7 +306,7 @@ def _expanded_backtest_signals(bars):
 
 
 def _fetch_m5_backtest_bars(year=2026):
-    """Fetch historical XAU/USD M5 candles for the isolated M5 research setup."""
+    """Fetch M5 history with fewer, slower requests and patient 429 recovery."""
     if not core.TWELVE_KEY:
         raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في Render")
     from datetime import timedelta
@@ -314,25 +314,30 @@ def _fetch_m5_backtest_bars(year=2026):
     finish = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
     bars = {}
     cursor = start
+    # 17 days is below Twelve Data's 5,000-bar response ceiling for M5
+    # calendar data and reduces the number of API calls versus 12-day chunks.
     while cursor < finish:
-        end = min(cursor + timedelta(days=12), finish)
+        end = min(cursor + timedelta(days=17), finish)
         params = {"symbol": "XAU/USD", "interval": "5min", "outputsize": 5000,
                   "timezone": "UTC", "order": "ASC",
                   "start_date": cursor.strftime("%Y-%m-%d %H:%M:%S"),
                   "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
                   "apikey": core.TWELVE_KEY}
         response = None
-        for attempt in range(5):
-            response = core.requests.get(core.API_URL, params=params, timeout=45)
+        for attempt in range(6):
+            response = core.requests.get(core.API_URL, params=params, timeout=60)
             if response.status_code != 429:
                 break
-            if attempt == 4:
-                raise RuntimeError("Twelve Data ما زال يرفض طلبات M5 (429) بعد 5 محاولات.")
+            if attempt == 5:
+                raise RuntimeError(
+                    "Twelve Data ما زال يفرض حد الطلبات على بيانات M5 بعد 6 محاولات. "
+                    "انتظر فترة أطول قبل إعادة الاختبار؛ لم تتغير إعدادات الاستراتيجية."
+                )
             retry_after = response.headers.get("Retry-After", "")
             try:
-                wait_seconds = max(15, min(300, int(float(retry_after))))
+                wait_seconds = max(60, min(900, int(float(retry_after))))
             except (TypeError, ValueError):
-                wait_seconds = min(180, 30 * (2 ** attempt))
+                wait_seconds = min(900, 60 * (2 ** attempt))
             core.time.sleep(wait_seconds)
         response.raise_for_status()
         payload = response.json()
@@ -349,7 +354,8 @@ def _fetch_m5_backtest_bars(year=2026):
                 continue
         cursor = end
         if cursor < finish:
-            core.time.sleep(8)
+            # Keep the request rate gentle to avoid triggering the provider throttle.
+            core.time.sleep(15)
     ordered = [bars[k] for k in sorted(bars)]
     if len(ordered) < 20000:
         raise RuntimeError(f"بيانات M5 غير مكتملة: تم استلام {len(ordered)} شمعة فقط")
