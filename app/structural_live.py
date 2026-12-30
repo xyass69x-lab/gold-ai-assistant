@@ -357,7 +357,7 @@ def _fetch_m5_backtest_bars(year=2026):
 
 
 def _m5_setup_signals(bars):
-    """M5 structural retest entries gated by the last fully closed M30 EMA direction."""
+    """M5 structural retest entries gated by aligned M30 and M5 EMA20/EMA50."""
     from app.quant_engine import ema
     m30 = {}
     for b in bars:
@@ -372,6 +372,10 @@ def _m5_setup_signals(bars):
     m30_bars = [m30[k] for k in sorted(m30)]
     closes = [b["close"] for b in m30_bars]
     e20, e50 = ema(closes, 20), ema(closes, 50)
+    # Stronger backtest-only confirmation: M5 EMA20/EMA50 must also agree
+    # with the M30 trend before a structural retest is accepted.
+    m5_closes = [b["close"] for b in bars]
+    m5_e20, m5_e50 = ema(m5_closes, 20), ema(m5_closes, 50)
     m30_index = {b["timestamp"]: i for i, b in enumerate(m30_bars)}
     raw = _structural_signals(bars)
     out = [None] * len(bars)
@@ -384,7 +388,13 @@ def _m5_setup_signals(bars):
         if mi is None or e20[mi] is None or e50[mi] is None:
             continue
         side = raw[i]["side"]
-        if (side == "BUY" and e20[mi] > e50[mi]) or (side == "SELL" and e20[mi] < e50[mi]):
+        if m5_e20[i] is None or m5_e50[i] is None:
+            continue
+        m30_aligned = ((side == "BUY" and e20[mi] > e50[mi]) or
+                       (side == "SELL" and e20[mi] < e50[mi]))
+        m5_aligned = ((side == "BUY" and m5_e20[i] > m5_e50[i]) or
+                      (side == "SELL" and m5_e20[i] < m5_e50[i]))
+        if m30_aligned and m5_aligned:
             out[i] = raw[i]
     return out
 
