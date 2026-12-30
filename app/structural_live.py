@@ -12,6 +12,61 @@ TARGET_DISTANCES = (10.0, 15.0, 25.0)
 MAX_HOLD_BARS = 24
 STRATEGY_NAME = "STRUCTURAL BREAKOUT RETEST — FIXED POINTS"
 _LAST_SIGNAL_CANDLE = None
+_LAST_ANALYSIS_CANDLE = None
+
+
+def _analysis_report(closed, current, sig):
+    """Explain the adopted Structural Breakout Retest checklist for the latest closed M30 candle."""
+    from app.quant_engine import atr
+    bars = closed
+    i = len(bars) - 1
+    b, p = bars[i], bars[i - 1]
+    av = atr(bars)[i]
+    if av is None or av <= 0:
+        return "⚠️ تعذر تقييم الشروط: ATR غير متاح."
+    level_hi = max(x["high"] for x in bars[i - 21:i - 1])
+    level_lo = min(x["low"] for x in bars[i - 21:i - 1])
+    broke_up = p["close"] > level_hi
+    broke_dn = p["close"] < level_lo
+    buy_retest = b["low"] <= level_hi + .20 * av and b["close"] > level_hi and b["close"] > b["open"]
+    sell_retest = b["high"] >= level_lo - .20 * av and b["close"] < level_lo and b["close"] < b["open"]
+    buy_risk = max(1.2 * av, b["close"] - min(level_hi, b["low"]) + .10 * av)
+    sell_risk = max(1.2 * av, max(level_lo, b["high"]) - b["close"] + .10 * av)
+    buy_risk_ok = buy_risk <= 3.0 * av
+    sell_risk_ok = sell_risk <= 3.0 * av
+    if sig:
+        side = sig["side"]
+        checks = [
+            ("اختراق المستوى السابق", broke_up if side == "BUY" else broke_dn),
+            ("إعادة الاختبار والإغلاق في جهة الاختراق", buy_retest if side == "BUY" else sell_retest),
+            ("مخاطرة النموذج ضمن الحد", buy_risk_ok if side == "BUY" else sell_risk_ok),
+        ]
+        status = "🟢 تأكيد دخول BUY" if side == "BUY" else "🔴 تأكيد دخول SELL"
+    else:
+        checks = [
+            ("اختراق صاعد سابق", broke_up),
+            ("اختراق هابط سابق", broke_dn),
+            ("إعادة اختبار صاعدة مكتملة", buy_retest),
+            ("إعادة اختبار هابطة مكتملة", sell_retest),
+            ("مخاطرة نموذج الشراء ضمن الحد", buy_risk_ok),
+            ("مخاطرة نموذج البيع ضمن الحد", sell_risk_ok),
+        ]
+        status = "⏳ لا يوجد تأكيد دخول مكتمل"
+    lines = [f"📊 YASS PRIME AI — تحليل M30 الدوري",
+             f"السعر الحالي: {_format_price(current['close'])}",
+             f"الشمعة المغلقة: {datetime.fromtimestamp(b['timestamp'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}",
+             status, "━━━━━━━━━━━━━━━━━━"]
+    for label, ok in checks:
+        lines.append(f"{'✅' if ok else '❌'} {label}")
+    if not sig:
+        missing = [label for label, ok in checks if not ok]
+        lines += ["━━━━━━━━━━━━━━━━━━",
+                  "السبب: " + ("لم تكتمل شروط الاختراق وإعادة الاختبار." if missing else "لا توجد إشارة صالحة في آخر شمعة."),
+                  "المطلوب: " + ("؛ ".join(missing[:3]) if missing else "انتظار شمعة جديدة وتأكيد النموذج.")]
+    else:
+        lines += ["━━━━━━━━━━━━━━━━━━", "السبب: تحققت شروط استراتيجية Structural Breakout Retest على الشمعة المغلقة."]
+    lines.append("هذا تحليل ومراقبة فقط؛ التنفيذ يدوي.")
+    return "\n".join(lines)
 
 
 def _db_init():
@@ -171,20 +226,32 @@ def evaluate_structural_once():
     global _LAST_SIGNAL_CANDLE
     closed, current = _fetch_live_bars()
 
-    # Always manage an existing trade first; no overlapping positions.
-    if _trade_row():
-        _monitor_open_trade(closed + [current])
-        core.STATE.update({"status": "running", "message": "Structural Breakout Retest: متابعة الصفقة المفتوحة",
-                           "last_check": core.now_iso(), "last_candle": datetime.fromtimestamp(closed[-1]["timestamp"], timezone.utc).isoformat(),
-                           "price": current["close"], "score": None, "factors": {}})
-        return None
-
     # Include the forming candle as the next bar so the final closed candle
     # is evaluated exactly like the backtest's signal candle (entry next open).
     signals = _structural_signals(closed + [current])
     sig = signals[-2]
     candle = closed[-1]
     candle_key = datetime.fromtimestamp(candle["timestamp"], timezone.utc).isoformat()
+
+    # Manage any existing trade, while still sending one explanation per newly
+    # closed M30 candle so the Telegram bot never appears silent.
+    open_trade = _trade_row()
+    if open_trade:
+        _monitor_open_trade(closed + [current])
+        if candle_key != _LAST_ANALYSIS_CANDLE:
+            core.broadcast("📊 YASS PRIME AI — تحديث متابعة الصفقة\\n"
+                           f"الصفقة المفتوحة: {open_trade[3]} | الدخول: {_format_price(open_trade[4])}\\n"
+                           f"السعر الحالي: {_format_price(current['close'])}\\n"
+                           "لا يتم فتح صفقة جديدة أثناء وجود الصفقة الحالية. متابعة الوقف والأهداف مستمرة.")
+            _LAST_ANALYSIS_CANDLE = candle_key
+        core.STATE.update({"status": "running", "message": "Structural Breakout Retest: متابعة الصفقة المفتوحة",
+                           "last_check": core.now_iso(), "last_candle": candle_key,
+                           "price": current["close"], "score": None, "factors": {}})
+        return None
+
+    if candle_key != _LAST_ANALYSIS_CANDLE:
+        core.broadcast(_analysis_report(closed, current, sig))
+        _LAST_ANALYSIS_CANDLE = candle_key
     core.STATE.update({"status": "running", "message": "Structural Breakout Retest يعمل على M30",
                        "last_check": core.now_iso(), "last_candle": candle_key,
                        "price": current["close"], "score": None, "factors": {}})
