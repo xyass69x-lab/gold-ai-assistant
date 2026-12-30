@@ -390,13 +390,14 @@ def _m5_setup_signals(bars):
 
 
 def run_m5_backtest_job(chat_id):
-    """Isolated M5 setup: two equal portions, $8/$10 targets, fixed $12 stop, 24 M5 bars max."""
+    """Isolated M5 setup: three equal portions, $6/$9/$12 targets, fixed $12 stop, 24 M5 bars max."""
     try:
         bars = _fetch_m5_backtest_bars(2026)
         detected = _m5_setup_signals(bars)
         trades = []
         next_available = 0
         year_start_ts = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+        target_distances = (6.0, 9.0, 12.0)
         for i in range(len(bars) - 1):
             if bars[i]["timestamp"] < year_start_ts or i < next_available or not detected[i]:
                 continue
@@ -404,38 +405,38 @@ def run_m5_backtest_job(chat_id):
             entry_i = i + 1
             entry = bars[entry_i]["open"]
             stop = entry - 12.0 if side == "BUY" else entry + 12.0
-            targets = ([entry + 8.0, entry + 10.0] if side == "BUY"
-                       else [entry - 8.0, entry - 10.0])
-            hit = [False, False]
+            targets = ([entry + d for d in target_distances] if side == "BUY"
+                       else [entry - d for d in target_distances])
+            hit = [False, False, False]
             exit_reason, exit_i = "TIME", min(entry_i + 23, len(bars) - 1)
             pnl = 0.0
             for j in range(entry_i, exit_i + 1):
                 b = bars[j]
                 stop_hit = b["low"] <= stop if side == "BUY" else b["high"] >= stop
                 touched = [
-                    b["high"] >= targets[0] if side == "BUY" else b["low"] <= targets[0],
-                    b["high"] >= targets[1] if side == "BUY" else b["low"] <= targets[1],
+                    b["high"] >= targets[k] if side == "BUY" else b["low"] <= targets[k]
+                    for k in range(3)
                 ]
                 # Conservative OHLC rule: if stop and any target are touched in
                 # the same candle, count the stop first; only prior targets remain.
                 if stop_hit:
-                    pnl += sum((8.0 if k == 0 else 10.0) / 2.0 for k in range(2) if hit[k])
-                    pnl -= sum(1 for k in range(2) if not hit[k]) * 12.0 / 2.0
+                    pnl += sum(target_distances[k] / 3.0 for k in range(3) if hit[k])
+                    pnl -= sum(1 for k in range(3) if not hit[k]) * 12.0 / 3.0
                     exit_reason, exit_i = "SL", j
                     break
-                for k in range(2):
+                for k in range(3):
                     if touched[k] and not hit[k]:
                         hit[k] = True
-                        pnl += (8.0 if k == 0 else 10.0) / 2.0
+                        pnl += target_distances[k] / 3.0
                 if all(hit):
-                    exit_reason, exit_i = "TP2", j
+                    exit_reason, exit_i = "TP3", j
                     break
             if exit_reason == "TIME":
                 move = bars[exit_i]["close"] - entry
                 direction = 1.0 if side == "BUY" else -1.0
-                for k in range(2):
+                for k in range(3):
                     if not hit[k]:
-                        pnl += direction * move / 2.0
+                        pnl += direction * move / 3.0
             trades.append({"side": side, "pnl": pnl, "outcome": exit_reason, "hits": hit})
             next_available = exit_i + 1
         if not trades:
@@ -450,8 +451,7 @@ def run_m5_backtest_job(chat_id):
             peak = max(peak, equity)
             max_dd = max(max_dd, peak - equity)
         buys = sum(t["side"] == "BUY" for t in trades)
-        tp1 = sum(t["hits"][0] for t in trades)
-        tp2 = sum(t["hits"][1] for t in trades)
+        tp_counts = [sum(t["hits"][k] for t in trades) for k in range(3)]
         sl = sum(t["outcome"] == "SL" for t in trades)
         timed_trades = [t for t in trades if t["outcome"] == "TIME"]
         timed_positive = sum(t["pnl"] > 0 for t in timed_trades)
@@ -464,14 +464,14 @@ def run_m5_backtest_job(chat_id):
             "اختبار 2026 | XAU/USD | M5 مع فلتر اتجاه M30 (EMA20/EMA50)\\n"
             f"الشموع: {len(bars)} | الصفقات: {len(trades)}\\n"
             f"BUY: {buys} | SELL: {len(trades)-buys}\\n"
-            f"TP1 (+8$): {tp1} | TP2 (+10$): {tp2} | SL (-12$): {sl} | خروج زمني: {len(timed_trades)}\\n"
+            f"TP1 (+6$): {tp_counts[0]} | TP2 (+9$): {tp_counts[1]} | TP3 (+12$): {tp_counts[2]} | SL (-12$): {sl} | خروج زمني: {len(timed_trades)}\\n"
             f"تفصيل TIME: رابحة {timed_positive} | خاسرة {timed_negative} | تعادل {timed_flat}\\n"
             f"صافي TIME: {timed_net:+.2f}$ | متوسط TIME: {timed_avg:+.2f}$\\n"
             f"Net: {net:+.2f}$ | PF: {(gp/gl if gl else (99.0 if gp else 0.0)):.2f}\\n"
             f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net/len(trades):+.2f}$\\n"
             "القواعد: إشارة Structural Retest على M5 مع اتجاه M30، دخول افتتاح الشمعة التالية، "
-            "تقسيم الصفقة نصفين: TP1 +8$ وTP2 +10$، وقف ثابت -12$، "
-            "حد أقصى 24 شمعة M5 (ساعتان). إذا لمس الوقف والهدف في الشمعة نفسها يُحسب الوقف أولاً. "
+            "تقسيم الصفقة إلى ثلاثة أجزاء متساوية: TP1 +6$ وTP2 +9$ وTP3 +12$، وقف ثابت -12$، "
+            "حد أقصى 24 شمعة M5 (ساعتان). إذا لمس الوقف وأي هدف في الشمعة نفسها يُحسب الوقف أولاً. "
             "دون سبريد أو انزلاق أو عمولة."
         )
     except Exception as exc:
