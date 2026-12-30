@@ -304,6 +304,154 @@ def _expanded_backtest_signals(bars):
     return out
 
 
+
+def _fetch_m5_backtest_bars(year=2026):
+    """Fetch historical XAU/USD M5 candles for the isolated M5 research setup."""
+    if not core.TWELVE_KEY:
+        raise RuntimeError("TWELVE_DATA_API_KEY غير مضبوط في Render")
+    from datetime import timedelta
+    start = datetime(year - 1, 12, 1, tzinfo=timezone.utc)
+    finish = datetime(year + 1, 1, 1, tzinfo=timezone.utc)
+    bars = {}
+    cursor = start
+    while cursor < finish:
+        end = min(cursor + timedelta(days=12), finish)
+        params = {"symbol": "XAU/USD", "interval": "5min", "outputsize": 5000,
+                  "timezone": "UTC", "order": "ASC",
+                  "start_date": cursor.strftime("%Y-%m-%d %H:%M:%S"),
+                  "end_date": end.strftime("%Y-%m-%d %H:%M:%S"),
+                  "apikey": core.TWELVE_KEY}
+        response = None
+        for attempt in range(5):
+            response = core.requests.get(core.API_URL, params=params, timeout=45)
+            if response.status_code != 429:
+                break
+            if attempt == 4:
+                raise RuntimeError("Twelve Data ما زال يرفض طلبات M5 (429) بعد 5 محاولات.")
+            retry_after = response.headers.get("Retry-After", "")
+            try:
+                wait_seconds = max(15, min(300, int(float(retry_after))))
+            except (TypeError, ValueError):
+                wait_seconds = min(180, 30 * (2 ** attempt))
+            core.time.sleep(wait_seconds)
+        response.raise_for_status()
+        payload = response.json()
+        if payload.get("status") == "error" or "values" not in payload:
+            raise RuntimeError("Twelve Data: " + str(payload.get("message", "بيانات M5 غير متاحة"))[:160])
+        for item in payload["values"]:
+            try:
+                ts = core.parse_time(item["datetime"])
+                op, hi, lo, cl = [float(item[k]) for k in ("open", "high", "low", "close")]
+                if min(op, hi, lo, cl) > 0 and hi >= max(op, lo, cl) and lo <= min(op, hi, cl):
+                    if start.timestamp() <= ts < finish.timestamp():
+                        bars[ts] = {"timestamp": ts, "open": op, "high": hi, "low": lo, "close": cl}
+            except (KeyError, TypeError, ValueError):
+                continue
+        cursor = end
+        if cursor < finish:
+            core.time.sleep(8)
+    ordered = [bars[k] for k in sorted(bars)]
+    if len(ordered) < 20000:
+        raise RuntimeError(f"بيانات M5 غير مكتملة: تم استلام {len(ordered)} شمعة فقط")
+    return ordered
+
+
+def _m5_setup_signals(bars):
+    """M5 structural retest entries gated by the last fully closed M30 EMA direction."""
+    from app.quant_engine import ema
+    m30 = {}
+    for b in bars:
+        bucket = (b["timestamp"] // 1800) * 1800
+        if bucket not in m30:
+            m30[bucket] = {"timestamp": bucket, "open": b["open"], "high": b["high"],
+                           "low": b["low"], "close": b["close"]}
+        else:
+            m30[bucket]["high"] = max(m30[bucket]["high"], b["high"])
+            m30[bucket]["low"] = min(m30[bucket]["low"], b["low"])
+            m30[bucket]["close"] = b["close"]
+    m30_bars = [m30[k] for k in sorted(m30)]
+    closes = [b["close"] for b in m30_bars]
+    e20, e50 = ema(closes, 20), ema(closes, 50)
+    m30_index = {b["timestamp"]: i for i, b in enumerate(m30_bars)}
+    raw = _structural_signals(bars)
+    out = [None] * len(bars)
+    for i in range(len(bars) - 1):
+        if not raw[i]:
+            continue
+        signal_close = bars[i]["timestamp"] + 300
+        bucket = (signal_close // 1800) * 1800 - 1800
+        mi = m30_index.get(bucket)
+        if mi is None or e20[mi] is None or e50[mi] is None:
+            continue
+        side = raw[i]["side"]
+        if (side == "BUY" and e20[mi] > e50[mi]) or (side == "SELL" and e20[mi] < e50[mi]):
+            out[i] = raw[i]
+    return out
+
+
+def run_m5_backtest_job(chat_id):
+    """Isolated M5 setup: one $8 target, fixed $7 stop, 12 M5 bars max."""
+    try:
+        bars = _fetch_m5_backtest_bars(2026)
+        detected = _m5_setup_signals(bars)
+        trades = []
+        next_available = 0
+        year_start_ts = datetime(2026, 1, 1, tzinfo=timezone.utc).timestamp()
+        for i in range(len(bars) - 1):
+            if bars[i]["timestamp"] < year_start_ts or i < next_available or not detected[i]:
+                continue
+            side = detected[i]["side"]
+            entry_i = i + 1
+            entry = bars[entry_i]["open"]
+            stop = entry - 7.0 if side == "BUY" else entry + 7.0
+            target = entry + 8.0 if side == "BUY" else entry - 8.0
+            last_i = min(entry_i + 11, len(bars) - 1)
+            outcome, pnl, exit_i = "TIME", 0.0, last_i
+            for j in range(entry_i, last_i + 1):
+                b = bars[j]
+                stop_hit = b["low"] <= stop if side == "BUY" else b["high"] >= stop
+                target_hit = b["high"] >= target if side == "BUY" else b["low"] <= target
+                if stop_hit:
+                    outcome, pnl, exit_i = "SL", -7.0, j
+                    break
+                if target_hit:
+                    outcome, pnl, exit_i = "TP", 8.0, j
+                    break
+            if outcome == "TIME":
+                move = bars[last_i]["close"] - entry
+                pnl = move if side == "BUY" else -move
+            trades.append({"side": side, "pnl": pnl, "outcome": outcome})
+            next_available = exit_i + 1
+        if not trades:
+            core.send(chat_id, "🧪 اختبار M5 لعام 2026 انتهى: لم تظهر صفقات وفق الشروط.")
+            return
+        net = sum(t["pnl"] for t in trades)
+        gp = sum(t["pnl"] for t in trades if t["pnl"] > 0)
+        gl = -sum(t["pnl"] for t in trades if t["pnl"] < 0)
+        equity = peak = max_dd = 0.0
+        for t in trades:
+            equity += t["pnl"]
+            peak = max(peak, equity)
+            max_dd = max(max_dd, peak - equity)
+        buys = sum(t["side"] == "BUY" for t in trades)
+        tp = sum(t["outcome"] == "TP" for t in trades)
+        sl = sum(t["outcome"] == "SL" for t in trades)
+        timed = sum(t["outcome"] == "TIME" for t in trades)
+        core.send(chat_id,
+            "🧪 YASS PRIME AI — M5 BREAKOUT/RETEST SETUP\\n"
+            "اختبار 2026 | XAU/USD | M5 مع فلتر اتجاه M30 (EMA20/EMA50)\\n"
+            f"الشموع: {len(bars)} | الصفقات: {len(trades)}\\n"
+            f"BUY: {buys} | SELL: {len(trades)-buys}\\n"
+            f"TP (+8$): {tp} | SL (-7$): {sl} | خروج زمني: {timed}\\n"
+            f"Net: {net:+.2f}$ | PF: {(gp/gl if gl else (99.0 if gp else 0.0)):.2f}\\n"
+            f"Max DD: {max_dd:.2f}$ | متوسط الصفقة: {net/len(trades):+.2f}$\\n"
+            "القواعد: إشارة Structural Retest على M5 مع اتجاه M30، دخول افتتاح الشمعة التالية، "
+            "هدف واحد +8$، وقف ثابت -7$، حد أقصى 12 شمعة M5 (ساعة واحدة). "
+            "إذا لمس الوقف والهدف في الشمعة نفسها يُحسب الوقف أولاً. دون سبريد أو انزلاق أو عمولة."
+        )
+    except Exception as exc:
+        core.send(chat_id, f"❌ تعذر إكمال اختبار M5: {str(exc)[:220]}")
+
 def run_structural_backtest_job(chat_id):
     """One-year 2026 out-of-sample expanded breakout + retest backtest; live strategy unchanged."""
     try:
@@ -436,6 +584,9 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
         elif command == "/structbacktest":
             background_tasks.add_task(run_structural_backtest_job, chat_id)
             core.send(chat_id, "🧪 بدأ اختبار خارج العينة لسنة 2026 لاستراتيجية Structural Breakout Retest على بيانات XAU/USD M30. سأرسل النتائج عند اكتماله.")
+        elif command == "/m5backtest":
+            background_tasks.add_task(run_m5_backtest_job, chat_id)
+            core.send(chat_id, "🧪 بدأ اختبار Setup M5 لعام 2026: هدف +8$، وقف -7$، ومدة قصوى 12 شمعة. الاستراتيجية الحية لم تتغير.")
         elif command == "/testalert":
             core.send(chat_id, f"🔔 اختبار التنبيه — {core.APP_NAME} / Structural Breakout Retest")
         else:
