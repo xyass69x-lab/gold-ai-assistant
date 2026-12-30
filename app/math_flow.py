@@ -23,7 +23,7 @@ WEBHOOK_URL = os.getenv("TELEGRAM_WEBHOOK_URL", f"{BASE_URL}/telegram/webhook").
 DB_PATH = Path(os.getenv("YASS_MATH_FLOW_DATABASE_PATH", "/srv/app/data/yass_math_flow.sqlite3"))
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 API_URL = "https://api.twelvedata.com/time_series"
-POLL_SECONDS = max(60, min(300, int(os.getenv("MATH_FLOW_POLL_SECONDS", "180"))))
+POLL_SECONDS = max(60, min(300, int(os.getenv("MATH_FLOW_POLL_SECONDS", "60"))))
 CACHE_SECONDS = 25 * 60
 MIN_BARS = 220
 MIN_SCORE = 78
