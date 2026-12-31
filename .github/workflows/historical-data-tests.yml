@@ -1,0 +1,24 @@
+name: Historical data pipeline tests
+
+on:
+  push:
+    branches: ["feature/historical-gold-data-pipeline"]
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "app/historical_data.py"
+      - "tests/test_historical_data.py"
+      - ".github/workflows/historical-data-tests.yml"
+
+jobs:
+  historical-data-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile isolated pipeline
+        run: python -m py_compile app/historical_data.py tests/test_historical_data.py
+      - name: Run isolated unit tests
+        run: python -m unittest discover -s tests -p 'test_historical_data.py' -v

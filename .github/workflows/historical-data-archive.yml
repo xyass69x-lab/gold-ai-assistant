@@ -1,0 +1,95 @@
+name: Build historical XAUUSD archive
+
+on:
+  push:
+    branches: ["feature/historical-gold-data-pipeline"]
+    paths:
+      - "app/historical_data.py"
+      - ".github/workflows/historical-data-archive.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout pipeline
+        uses: actions/checkout@v4
+
+      - name: Checkout public Dukascopy mirror
+        uses: actions/checkout@v4
+        with:
+          repository: 3650326613-png/dukascopy_xauusd_1m_data
+          ref: main
+          path: market-data
+          fetch-depth: 1
+
+      - name: Combine monthly BID and ASK M1 files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p data/incoming data/historical
+          combine_months() {
+            local side="$1"
+            local pattern="$2"
+            local output="data/incoming/XAUUSD_${side}_M1.csv"
+            local first=1
+            local count=0
+            shopt -s nullglob
+            local files=(market-data/xauusd/${side,,}/m1/${pattern})
+            if [ "${#files[@]}" -eq 0 ]; then
+              echo "No monthly ${side} files found" >&2
+              exit 1
+            fi
+            for file in "${files[@]}"; do
+              if [ "$first" -eq 1 ]; then
+                cat "$file" > "$output"
+                first=0
+              else
+                tail -n +2 "$file" >> "$output"
+              fi
+              count=$((count + 1))
+            done
+            echo "${side}_monthly_files=${count}" >> "$GITHUB_OUTPUT"
+            echo "Combined ${count} ${side} monthly files"
+          }
+          combine_months BID 'xauusd_bid_m1_????_??.csv'
+          combine_months ASK 'xauusd_ask_m1_????_??.csv'
+        id: combine
+
+      - name: Build and validate BID/ASK M1, M5 and M30 archive
+        run: |
+          python -m py_compile app/historical_data.py
+          python -m app.historical_data \
+            --bid data/incoming/XAUUSD_BID_M1.csv \
+            --ask data/incoming/XAUUSD_ASK_M1.csv \
+            --output-dir data/historical
+          cat data/historical/archive_manifest.json
+
+      - name: Write archive summary
+        shell: bash
+        run: |
+          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          p = json.load(open("data/historical/archive_manifest.json", encoding="utf-8"))
+          print("## Historical XAUUSD archive")
+          print(f"- Aligned M1 rows: {p['aligned_m1_rows']:,}")
+          print(f"- BID-only rows excluded: {p['bid_only_rows_excluded']:,}")
+          print(f"- ASK-only rows excluded: {p['ask_only_rows_excluded']:,}")
+          print(f"- BID M5 rows: {p['bid_m5_rows']:,}; ASK M5 rows: {p['ask_m5_rows']:,}")
+          print(f"- BID M30 rows: {p['bid_m30_rows']:,}; ASK M30 rows: {p['ask_m30_rows']:,}")
+          print(f"- UTC range: {p['first_utc']} to {p['last_utc']}")
+          print(f"- Mean close spread: {p['spread_close_mean']}")
+          print("- Source: public GitHub mirror of Dukascopy data; verify against Exness before treating fills as broker-exact.")
+          PY
+
+      - name: Upload historical archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: xauusd-dukascopy-m1-m5-m30-bid-ask
+          path: data/historical/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 9
