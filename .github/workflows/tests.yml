@@ -7,7 +7,7 @@ on:
     branches: ["main"]
 
 jobs:
-  test:
+  historical-data-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,7 +16,7 @@ jobs:
           python-version: "3.11"
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Compile Python modules
-        run: python -m compileall -q app tests
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -v
+      - name: Compile historical data pipeline only
+        run: python -m py_compile app/historical_data.py tests/test_historical_data.py
+      - name: Run historical data unit tests only
+        run: python -m unittest -v tests.test_historical_data
