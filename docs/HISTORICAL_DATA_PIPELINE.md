@@ -1,64 +1,81 @@
 # Historical XAU/USD data pipeline
 
-This is an isolated preparation tool for backtest datasets. It does not change
-live signal generation, order execution, Telegram notifications, or either
-strategy's rules.
+This isolated tool prepares local historical archives for research/backtests. It
+does not change live signal generation, order execution, Telegram notifications,
+Render configuration, or either strategy's rules. Work remains on the
+`feature/historical-gold-data-pipeline` branch until separately reviewed.
 
-## Data source and licensing
+## Input format
 
-Dukascopy is a candidate source for historical XAU/USD data. Confirm the
-instrument mapping, timestamps, coverage, data rights, and download format
-before importing it. The pipeline deliberately accepts a normalized CSV rather
-than assuming that every provider's raw archive has the same binary format.
-
-Required input columns:
+Provide normalized M1 CSV files with headers:
 
 ```csv
 timestamp,open,high,low,close,volume
 2026-01-01T00:00:00Z,....,....,....,....,....
 ```
 
-Timestamps should represent the start time of each M1 candle in UTC. If a
-provider supplies broker-local timestamps, convert them to UTC before import.
-Do not mix XAU/USD feeds from different providers in one archive.
+Timestamps are candle-start times in UTC. Unix seconds, Unix milliseconds,
+and ISO-8601 timestamps are accepted. Naive ISO timestamps are interpreted as
+UTC. OHLC values must be finite and internally valid; negative volume is
+rejected. Duplicate timestamps keep the last row.
 
-## Build M5 and M30
+## Build separate BID and ASK archives
 
-From the repository root:
+Download BID and ASK independently from the same provider, instrument, date
+range, and timeframe. Do not combine price sides or providers.
 
 ```bash
-python -m app.historical_data --input data/incoming/XAUUSD_M1.csv --output-dir data/historical
+python -m app.historical_data --bid data/incoming/XAUUSD_BID_M1.csv --ask data/incoming/XAUUSD_ASK_M1.csv --output-dir data/historical
 ```
 
-The command creates:
-- `XAUUSD_M5.csv`
-- `XAUUSD_M30.csv`
+Outputs:
+- `XAUUSD_BID_M1.csv`, `XAUUSD_ASK_M1.csv`
+- `XAUUSD_BID_M5.csv`, `XAUUSD_ASK_M5.csv`
+- `XAUUSD_BID_M30.csv`, `XAUUSD_ASK_M30.csv`
 - `archive_manifest.json`
 
-Only complete bars are emitted. M5 requires all five source minutes and M30
-requires all thirty. Duplicate timestamps are resolved by keeping the last row.
-Invalid OHLC rows fail the import instead of being silently repaired.
+The builder fails closed if BID/ASK timestamps do not match exactly or if ASK
+open/close is below BID. The manifest records aligned row counts and close
+spread min/max/mean. M5/M30 bars are emitted only when every source minute is
+present. BID and ASK are resampled independently; spread is not inferred by
+subtracting aggregated candle extrema.
 
-## Validation before backtesting
+BID-only mode remains available for rough chart research:
 
-1. Confirm symbol and provider identity (XAU/USD spot is not identical to every
-   broker's XAUUSD CFD).
-2. Confirm UTC timestamps and session boundaries.
-3. Compare sampled candles against the intended execution broker.
-4. Measure missing minutes and rejected/incomplete bars.
-5. Include bid/ask spread, commissions, and slippage in the backtest model.
-6. Keep M5 and M30 reports separate and preserve the exact strategy parameters.
+```bash
+python -m app.historical_data --bid data/incoming/XAUUSD_BID_M1.csv --output-dir data/historical
+```
 
-## Storage
+The manifest explicitly marks BID-only archives as unsuitable for spread-aware
+execution simulation.
 
-Keep raw provider files and normalized archives outside Git. Do not commit
-market data, API keys, or account credentials. A persistent disk is required
-if archives are later stored on Render; ephemeral service storage is not a
-durable archive.
+## Dukascopy download example
 
-## Current scope
+The external `dukascopy-node` utility can export XAU/USD M1 CSV. Example
+commands (check the installed tool's current CLI help before use):
 
-This commit only provides CSV normalization, M5/M30 resampling, a manifest, and
-unit tests. It does not automatically download Dukascopy data, connect the
-pipeline to existing backtest engines, or deploy anything. Those steps require
-a verified provider export and a separate integration review.
+```bash
+npx dukascopy-node -i xauusd -from 2026-01-01 -to 2026-01-03 -t m1 -f csv -p bid
+npx dukascopy-node -i xauusd -from 2026-01-01 -to 2026-01-03 -t m1 -f csv -p ask
+```
+
+Provider rate limits can occur; use a small sample first, cache downloads,
+and retry conservatively. A successful archive avoids re-downloading the same
+history for each backtest, but initial acquisition is not guaranteed unlimited.
+
+## Validation and caveats
+
+1. Confirm provider instrument, UTC candle-start semantics, and date coverage.
+2. Verify BID/ASK timestamps align and inspect manifest spread diagnostics.
+3. Compare sampled candles and spreads with the intended broker (Exness).
+4. XAU/USD spot data is not automatically identical to an Exness XAUUSD CFD.
+5. A full execution model still needs strategy-specific fill rules, commissions,
+   slippage, gaps, and order-side handling. This pipeline only prepares data.
+6. Keep raw and normalized market data outside Git; do not commit credentials.
+7. Keep M5 and M30 tests separate and preserve exact strategy parameters.
+
+## Scope
+
+This change only expands local CSV validation and BID/ASK archive preparation.
+It does not automatically download data, connect to live/backtest engines,
+change strategy rules, or deploy to Render.
