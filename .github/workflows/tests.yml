@@ -19,4 +19,4 @@ jobs:
       - name: Compile historical data pipeline only
         run: python -m py_compile app/historical_data.py tests/test_historical_data.py
       - name: Run historical data unit tests only
-        run: python -m unittest -v tests.test_historical_data
+        run: python -m unittest discover -s tests -p 'test_historical_data.py' -v
