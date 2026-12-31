@@ -55,6 +55,20 @@ class HistoricalDataTests(unittest.TestCase):
         self.assertEqual(diag["ask_only_rows_excluded"], 0)
         self.assertAlmostEqual(diag["spread_close_mean"], 0.3)
 
+    def test_zero_and_wide_spreads_are_flagged_not_deleted(self):
+        bid = self.rows[:3]
+        ask = [
+            bid[0],
+            Candle(bid[1].timestamp, bid[1].open+3, bid[1].high+3, bid[1].low+3, bid[1].close+3),
+            Candle(bid[2].timestamp, bid[2].open+11, bid[2].high+11, bid[2].low+11, bid[2].close+11),
+        ]
+        aligned, diag = align_bid_ask(bid, ask)
+        self.assertEqual(len(aligned), 3)
+        self.assertEqual(diag["zero_spread_all_ohlc_rows_flagged"], 1)
+        self.assertEqual(diag["spread_close_rows_above_usd"]["2.0"], 2)
+        self.assertEqual(diag["spread_close_rows_above_usd"]["5.0"], 1)
+        self.assertEqual(diag["spread_close_rows_above_usd"]["10.0"], 1)
+
     def test_bid_ask_timestamp_mismatch_excludes_unmatched_rows(self):
         bid = self.rows[:3]
         ask = [self.rows[0], self.rows[2]]
