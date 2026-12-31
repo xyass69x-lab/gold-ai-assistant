@@ -123,12 +123,21 @@ def align_bid_ask(bid: list[Candle], ask: list[Candle]) -> tuple[list[tuple[Cand
 
     aligned: list[tuple[Candle, Candle]] = []
     spreads: list[float] = []
+    zero_spread_all_ohlc = 0
+    spread_close_above = {2.0: 0, 5.0: 0, 10.0: 0}
     for stamp in common:
         b, a = bid_map[stamp], ask_map[stamp]
         if a.open < b.open or a.close < b.close:
             raise ValueError(f"ASK below BID at {stamp.isoformat()} (open/close)")
+        ohlc_spreads = (a.open - b.open, a.high - b.high, a.low - b.low, a.close - b.close)
+        if all(value == 0 for value in ohlc_spreads):
+            zero_spread_all_ohlc += 1
+        close_spread = a.close - b.close
+        for threshold in spread_close_above:
+            if close_spread > threshold:
+                spread_close_above[threshold] += 1
         aligned.append((b, a))
-        spreads.append(a.close - b.close)
+        spreads.append(close_spread)
 
     diag = {
         "alignment_policy": "inner_join",
@@ -139,6 +148,9 @@ def align_bid_ask(bid: list[Candle], ask: list[Candle]) -> tuple[list[tuple[Cand
         "spread_close_max": max(spreads),
         "spread_close_mean": sum(spreads) / len(spreads),
         "negative_close_spread_rows": sum(value < 0 for value in spreads),
+        "zero_spread_all_ohlc_rows_flagged": zero_spread_all_ohlc,
+        "spread_close_rows_above_usd": {str(k): v for k, v in spread_close_above.items()},
+        "quality_policy": "zero-spread and wide-spread rows are flagged, never silently deleted",
     }
     return aligned, diag
 
