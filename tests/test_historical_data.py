@@ -50,12 +50,32 @@ class HistoricalDataTests(unittest.TestCase):
         ask = [Candle(c.timestamp, c.open+0.3, c.high+0.3, c.low+0.3, c.close+0.3, c.volume) for c in bid]
         aligned, diag = align_bid_ask(bid, ask)
         self.assertEqual(len(aligned), 3)
+        self.assertEqual(diag["alignment_policy"], "inner_join")
+        self.assertEqual(diag["bid_only_rows_excluded"], 0)
+        self.assertEqual(diag["ask_only_rows_excluded"], 0)
         self.assertAlmostEqual(diag["spread_close_mean"], 0.3)
 
-    def test_bid_ask_timestamp_mismatch_fails_closed(self):
+    def test_bid_ask_timestamp_mismatch_excludes_unmatched_rows(self):
         bid = self.rows[:3]
         ask = [self.rows[0], self.rows[2]]
-        with self.assertRaisesRegex(ValueError, "timestamp mismatch"):
+        aligned, diag = align_bid_ask(bid, ask)
+        self.assertEqual([pair[0].timestamp for pair in aligned], [self.rows[0].timestamp, self.rows[2].timestamp])
+        self.assertEqual(diag["aligned_m1_rows"], 2)
+        self.assertEqual(diag["bid_only_rows_excluded"], 1)
+        self.assertEqual(diag["ask_only_rows_excluded"], 0)
+
+    def test_ask_only_timestamp_is_excluded(self):
+        bid = self.rows[:2]
+        ask = self.rows[:2] + [self.rows[2]]
+        aligned, diag = align_bid_ask(bid, ask)
+        self.assertEqual(len(aligned), 2)
+        self.assertEqual(diag["bid_only_rows_excluded"], 0)
+        self.assertEqual(diag["ask_only_rows_excluded"], 1)
+
+    def test_empty_intersection_fails(self):
+        bid = self.rows[:1]
+        ask = [self.rows[1]]
+        with self.assertRaisesRegex(ValueError, "no aligned"):
             align_bid_ask(bid, ask)
 
     def test_ask_below_bid_fails_closed(self):

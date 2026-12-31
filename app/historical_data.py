@@ -111,28 +111,30 @@ def write_csv(candles: Iterable[Candle], path: str | Path) -> int:
     return count
 
 
-def align_bid_ask(bid: list[Candle], ask: list[Candle]) -> tuple[list[Candle], dict]:
+def align_bid_ask(bid: list[Candle], ask: list[Candle]) -> tuple[list[tuple[Candle, Candle]], dict]:
+    """Inner-join BID/ASK by UTC timestamp; report and exclude unmatched rows."""
     bid_map = {c.timestamp: c for c in bid}
     ask_map = {c.timestamp: c for c in ask}
-    bid_only = sorted(bid_map.keys() - ask_map.keys())
-    ask_only = sorted(ask_map.keys() - bid_map.keys())
-    if bid_only or ask_only:
-        raise ValueError(
-            f"BID/ASK timestamp mismatch: {len(bid_only)} BID-only and {len(ask_only)} ASK-only minutes; "
-            "repair/download matching source ranges before building the archive"
-        )
-    aligned = []
-    spreads = []
-    for stamp in sorted(bid_map):
+    bid_only = bid_map.keys() - ask_map.keys()
+    ask_only = ask_map.keys() - bid_map.keys()
+    common = sorted(bid_map.keys() & ask_map.keys())
+    if not common:
+        raise ValueError("no aligned BID/ASK rows after timestamp inner join")
+
+    aligned: list[tuple[Candle, Candle]] = []
+    spreads: list[float] = []
+    for stamp in common:
         b, a = bid_map[stamp], ask_map[stamp]
         if a.open < b.open or a.close < b.close:
             raise ValueError(f"ASK below BID at {stamp.isoformat()} (open/close)")
         aligned.append((b, a))
         spreads.append(a.close - b.close)
-    if not spreads:
-        raise ValueError("no aligned BID/ASK rows")
+
     diag = {
+        "alignment_policy": "inner_join",
         "aligned_m1_rows": len(spreads),
+        "bid_only_rows_excluded": len(bid_only),
+        "ask_only_rows_excluded": len(ask_only),
         "spread_close_min": min(spreads),
         "spread_close_max": max(spreads),
         "spread_close_mean": sum(spreads) / len(spreads),

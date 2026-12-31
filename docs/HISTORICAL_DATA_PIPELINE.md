@@ -34,11 +34,21 @@ Outputs:
 - `XAUUSD_BID_M30.csv`, `XAUUSD_ASK_M30.csv`
 - `archive_manifest.json`
 
-The builder fails closed if BID/ASK timestamps do not match exactly or if ASK
-open/close is below BID. The manifest records aligned row counts and close
-spread min/max/mean. M5/M30 bars are emitted only when every source minute is
-present. BID and ASK are resampled independently; spread is not inferred by
-subtracting aggregated candle extrema.
+BID and ASK are aligned with a timestamp inner join. Any minute present on
+only one side is excluded from both output series; no missing price is
+interpolated, copied, or synthesized. The manifest records
+`bid_only_rows_excluded` and `ask_only_rows_excluded`, along with aligned
+row counts and close-spread min/max/mean. This permits isolated unmatched
+minutes in historical research while keeping every retained BID/ASK pair
+time-aligned. The build fails if there are no shared timestamps or if ASK
+open/close is below BID.
+
+For the inspected August 2026 mirror sample, one ASK timestamp
+(2026-08-16 23:59 UTC) had no matching BID row. The inner join excludes that
+single ASK row and retains all matching rows without changing any prices.
+M5/M30 bars are emitted only when every source minute is present. BID and ASK
+are resampled independently; spread is not inferred by subtracting aggregated
+candle extrema.
 
 BID-only mode remains available for rough chart research:
 
@@ -66,7 +76,7 @@ history for each backtest, but initial acquisition is not guaranteed unlimited.
 ## Validation and caveats
 
 1. Confirm provider instrument, UTC candle-start semantics, and date coverage.
-2. Verify BID/ASK timestamps align and inspect manifest spread diagnostics.
+2. Review inner-join exclusion counts and manifest spread diagnostics.
 3. Compare sampled candles and spreads with the intended broker (Exness).
 4. XAU/USD spot data is not automatically identical to an Exness XAUUSD CFD.
 5. A full execution model still needs strategy-specific fill rules, commissions,
@@ -77,5 +87,5 @@ history for each backtest, but initial acquisition is not guaranteed unlimited.
 ## Scope
 
 This change only expands local CSV validation and BID/ASK archive preparation.
-It does not automatically download data, connect to live/backtest engines,
-change strategy rules, or deploy to Render.
+It does not automatically download data, connect the archive to existing
+backtest commands, change strategy rules, or deploy to Render.
