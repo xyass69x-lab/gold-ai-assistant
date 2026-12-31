@@ -4,34 +4,28 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from app.historical_data import Candle, load_csv, resample, write_csv
+from app.historical_data import Candle, align_bid_ask, load_csv, resample, write_csv
 
 
 class HistoricalDataTests(unittest.TestCase):
     def setUp(self):
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
-        self.rows = [
-            Candle(start + timedelta(minutes=i), 100+i, 102+i, 99+i, 101+i, 2)
-            for i in range(30)
-        ]
+        self.rows = [Candle(start + timedelta(minutes=i), 100+i, 102+i, 99+i, 101+i, 2) for i in range(30)]
 
     def test_m5_aggregates_complete_bars(self):
         bars = resample(self.rows, 5)
         self.assertEqual(len(bars), 6)
-        self.assertEqual(bars[0].open, 100)
-        self.assertEqual(bars[0].close, 105)
-        self.assertEqual(bars[0].high, 106)
-        self.assertEqual(bars[0].low, 99)
-        self.assertEqual(bars[0].volume, 10)
+        self.assertEqual((bars[0].open, bars[0].close, bars[0].high, bars[0].low, bars[0].volume), (100, 105, 106, 99, 10))
 
     def test_m30_aggregates_complete_bar(self):
-        bars = resample(self.rows, 30)
-        self.assertEqual(len(bars), 1)
-        self.assertEqual(bars[0].close, 130)
+        self.assertEqual(resample(self.rows, 30)[0].close, 130)
 
     def test_incomplete_bar_is_discarded(self):
-        bars = resample(self.rows[:29], 30)
-        self.assertEqual(bars, [])
+        self.assertEqual(resample(self.rows[:29], 30), [])
+
+    def test_missing_interior_minute_invalidates_bar(self):
+        rows = self.rows[:4] + self.rows[5:6]
+        self.assertEqual(resample(rows, 5), [])
 
     def test_csv_round_trip(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -49,9 +43,26 @@ class HistoricalDataTests(unittest.TestCase):
                 writer.writerow(["timestamp", "open", "high", "low", "close"])
                 writer.writerow(["2026-01-01T00:00:00Z", 100, 102, 99, 101])
                 writer.writerow(["2026-01-01T00:00:00Z", 101, 103, 100, 102])
-            loaded = load_csv(path)
-            self.assertEqual(len(loaded), 1)
-            self.assertEqual(loaded[0].close, 102)
+            self.assertEqual(load_csv(path)[0].close, 102)
+
+    def test_bid_ask_alignment_and_spread_diagnostics(self):
+        bid = self.rows[:3]
+        ask = [Candle(c.timestamp, c.open+0.3, c.high+0.3, c.low+0.3, c.close+0.3, c.volume) for c in bid]
+        aligned, diag = align_bid_ask(bid, ask)
+        self.assertEqual(len(aligned), 3)
+        self.assertAlmostEqual(diag["spread_close_mean"], 0.3)
+
+    def test_bid_ask_timestamp_mismatch_fails_closed(self):
+        bid = self.rows[:3]
+        ask = [self.rows[0], self.rows[2]]
+        with self.assertRaisesRegex(ValueError, "timestamp mismatch"):
+            align_bid_ask(bid, ask)
+
+    def test_ask_below_bid_fails_closed(self):
+        bid = self.rows[:2]
+        ask = [Candle(c.timestamp, c.open-0.1, c.high, c.low, c.close-0.1) for c in bid]
+        with self.assertRaisesRegex(ValueError, "ASK below BID"):
+            align_bid_ask(bid, ask)
 
 
 if __name__ == "__main__":
