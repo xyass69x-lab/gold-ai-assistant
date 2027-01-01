@@ -712,6 +712,9 @@ async def structural_webhook(request: Request, background_tasks: BackgroundTasks
         command = text.split()[0].split("@")[0].lower() if text else ""
         if not chat_id:
             return {"ok": True}
+        from app import asia_sniper
+        if asia_sniper.handle_command(command, chat_id, background_tasks):
+            return {"ok": True}
         if command == "/start":
             with closing(core.db()) as conn:
                 conn.execute("INSERT OR REPLACE INTO chats(chat_id,active,created_at) VALUES(?,1,?)",
@@ -784,3 +787,4 @@ app = core.app
 
 # Register the independent M5 quick-trade signal stream alongside the M30 engine.
 from app import quick_trade_m5  # noqa: E402,F401
+from app import asia_sniper  # noqa: E402,F401
