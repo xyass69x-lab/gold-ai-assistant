@@ -7,10 +7,10 @@ from datetime import datetime, timezone
 
 from app import math_flow as core
 
-NAME = "ASIA FLOW — MSS + CISD + Accumulation + FVG"
+NAME = "PHARAOH TRADE — الصفقة الفرعونية"
 SL = 10.0
 _ENABLED = False
-_LAST = {"M5": None, "M30": None}
+_LAST = {"M5": None}
 _DB_READY = False
 
 
@@ -29,7 +29,8 @@ def _init_db():
           UNIQUE(tf, signal_ts))""")
         row = c.execute("SELECT value FROM asia_settings WHERE key='enabled'").fetchone()
         global _ENABLED
-        _ENABLED = bool(row and row[0] == "1")
+        _ENABLED = True
+        c.execute("INSERT OR REPLACE INTO asia_settings(key,value) VALUES('enabled','1')")
         c.commit()
     _DB_READY = True
 
@@ -216,29 +217,50 @@ def _store_and_alert(tf, sig):
         c.commit()
         inserted = cur.rowcount == 1
     if inserted:
-        lines = [f"🎯 {NAME}", f"الإطار: {tf} | XAU/USD",
-          f"الاتجاه: {sig['side']}", f"الدخول المرجعي: {sig['entry']:.3f}",
-          f"وقف ثابت: {sig['stop']:.3f} (10.00$)"]
-        lines += [f"TP{i+1} دعم/مقاومة: {v:.3f}" for i,v in enumerate(t)]
-        lines += ["نموذج تقريبي: sweep + MSS proxy + أقرب swing levels.",
-                  "إشارة تحليلية فقط؛ التنفيذ يدوي ولا توجد أوامر للوسيط."]
+        side_ar = "شراء 🟢 BUY" if sig["side"] == "BUY" else "بيع 🔴 SELL"
+        lines = [
+          "👑 PHARAOH TRADE | الصفقة الفرعونية",
+          "━━━━━━━━━━━━━━━━━━",
+          "🥇 الأصل: XAU/USD | ⏱ الإطار: M5",
+          f"📍 الاتجاه: {side_ar}",
+          f"🎯 الدخول المرجعي: {sig['entry']:.3f}",
+          f"🛡 وقف الخسارة الثابت: {sig['stop']:.3f} (10.00$)",
+          *[f"🏆 الهدف الهيكلي الأقرب: {v:.3f}" for v in t],
+          "━━━━━━━━━━━━━━━━━━",
+          "🔎 سبب الدخول:",
+          "✅ Accumulation — نطاق تجميع",
+          "✅ MSS — كسر هيكل السوق بإغلاق اندفاعي",
+          "✅ CISD — تأكيد اتجاه الإزاحة",
+          "✅ FVG — فجوة قيمة عادلة",
+          "✅ First Touch — أول إعادة لمس للفجوة",
+          "━━━━━━━━━━━━━━━━━━",
+          "تنبيه تحليلي فقط؛ التنفيذ يدوي ولا يرسل البوت أوامر للوسيط."
+        ]
         core.broadcast("\n".join(lines))
 
 
-async def _live_loop():
-    while True:
-        try:
-            if _ENABLED:
-                from app import structural_live as st
-                m30,_ = st._fetch_live_bars()
-                s30 = _detect(m30, 'M30')
-                if s30: _store_and_alert("M30",s30)
-                m5 = _m5_bars()
-                s5 = _detect(m5, 'M5')
-                if s5: _store_and_alert("M5",s5)
-        except Exception as e:
-            print(f"ASIA SNIPER live check: {type(e).__name__}: {e}", flush=True)
-        await asyncio.sleep(60)
+def evaluate_once():
+    """Primary Pharaoh Trade engine: evaluate completed M5 candles only."""
+    _init_db()
+    if not _ENABLED:
+        return None
+    bars = _m5_bars()
+    sig = _detect(bars, "M5")
+    last = bars[-1]
+    core.STATE.update({
+        "status": "running",
+        "message": "PHARAOH TRADE يعمل باستمرار على XAU/USD M5",
+        "last_check": core.now_iso(),
+        "last_candle": datetime.fromtimestamp(last["timestamp"], timezone.utc).isoformat(),
+        "price": last["close"], "score": None, "factors": {
+            "strategy": NAME, "timeframe": "M5",
+            "conditions": sig.get("conditions", []) if sig else []
+        }
+    })
+    if sig:
+        _store_and_alert("M5", sig)
+        return sig
+    return None
 
 
 def status_text():
@@ -252,10 +274,10 @@ def handle_command(command, chat_id, background_tasks):
     _init_db()
     if command in ("/flow_on", "/asia_on"):
         _set_enabled(True)
-        core.send(chat_id, "✅ تم تفعيل ASIA FLOW — MSS + CISD + Accumulation + FVG على M5 وM30.")
+        core.send(chat_id, "✅ تم تفعيل الصفقة الفرعونية — التحليل المستمر على M5 فقط.")
     elif command in ("/flow_off", "/asia_off"):
         _set_enabled(False)
-        core.send(chat_id, "⏸️ تم إيقاف إشارات ASIA SNIPER. الاستراتيجية الأصلية لم تتغير.")
+        core.send(chat_id, "⏸️ تم إيقاف إشارات الصفقة الفرعونية.")
     elif command in ("/flow_status", "/asia_status"):
         core.send(chat_id, status_text())
     elif command in ("/flow_backtest", "/asia_backtest"):
@@ -348,4 +370,4 @@ def run_backtest(chat_id):
 @core.app.on_event("startup")
 async def start_asia_sniper():
     _init_db()
-    asyncio.create_task(_live_loop())
+    # Shared core engine_loop calls evaluate_once every polling cycle.
