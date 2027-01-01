@@ -770,7 +770,8 @@ async def setup_structural_telegram():
         core.STATE["telegram"] = str(exc)[:180]
 
 
-core.evaluate_once = evaluate_structural_once
+from app import asia_sniper as _pharaoh
+core.evaluate_once = _pharaoh.evaluate_once
 core.setup_telegram = setup_structural_telegram
 core.format_signal = lambda s: ""
 _db_init()
@@ -785,6 +786,4 @@ for route in core.app.routes:
 app = core.app
 
 
-# Register the independent M5 quick-trade signal stream alongside the M30 engine.
-from app import quick_trade_m5  # noqa: E402,F401
-from app import asia_sniper  # noqa: E402,F401
+
