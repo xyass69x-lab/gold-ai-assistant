@@ -91,7 +91,7 @@ def _confirmed_pivots(bars,end):
 
 
 def _detect(bars,tf="M30"):
-    """All conditions required: sweep, MSS, CISD, RJB, MB proximity and retest."""
+    """All conditions required: sweep, MSS, CISD, RJB, AOI proximity and retest."""
     if len(bars)<45: return None
     p=_tf_params(tf); last=len(bars)-1; sweep=None
     for j in range(max(5,last-p["sweep_lookback"]),last-5):
@@ -124,20 +124,16 @@ def _detect(bars,tf="M30"):
     wick=min(rb["open"],rb["close"])-rb["low"] if side=="BUY" else rb["high"]-max(rb["open"],rb["close"])
     if wick<p["wick_body"]*body: return None
     rjb=(min(rb["open"],rb["close"]),rb["low"]) if side=="BUY" else (rb["high"],max(rb["open"],rb["close"]))
-    mb=None
-    for q in range(max(5,sj-12),sj):
-        w=bars[max(0,q-4):q]
-        if not w: continue
-        failed=bars[q]["low"]>min(x["low"] for x in w) if side=="BUY" else bars[q]["high"]<max(x["high"] for x in w)
-        opposite=bars[q]["close"]<bars[q]["open"] if side=="BUY" else bars[q]["close"]>bars[q]["open"]
-        if failed and opposite:
-            mb=(min(bars[q]["open"],bars[q]["close"]),max(bars[q]["open"],bars[q]["close"]))
-    if mb is None: return None
-    atr=max(_atr(bars,last-1),1e-9); rm=sum(rjb)/2; mm=sum(mb)/2
-    if abs(rm-mm)>p["near_atr"]*atr: return None
-    zone=(max(rjb[0],mb[0]),min(rjb[1],mb[1]))
-    if zone[0]>zone[1]:
-        mid=(rm+mm)/2; half=p["near_atr"]*atr/2; zone=(mid-half,mid+half)
+    # AOI: last opposing candle before the displacement candle that confirms MSS.
+    # Use the full candle range as the supply/demand area.
+    opposing_before_mss=[q for q in range(sj+1,mss_i) if
+        (bars[q]["close"]<bars[q]["open"] if side=="BUY" else bars[q]["close"]>bars[q]["open"])]
+    if not opposing_before_mss: return None
+    aq=opposing_before_mss[-1]
+    aoi=(bars[aq]["low"],bars[aq]["high"])
+    atr=max(_atr(bars,last-1),1e-9); rm=sum(rjb)/2; am=sum(aoi)/2
+    if abs(rm-am)>p["near_atr"]*atr: return None
+    zone=aoi
     start=max(cisd_i,mss_i,sj)+1; retest_i=None
     for k in range(start,last):
         b=bars[k]; touched=b["low"]<=zone[1] and b["high"]>=zone[0]
@@ -148,7 +144,7 @@ def _detect(bars,tf="M30"):
     if not targets: return None
     return {"side":side,"entry":entry,"stop":entry-SL if side=="BUY" else entry+SL,
             "targets":targets,"ts":b["timestamp"],"confidence":90,
-            "conditions":["Sweep","MSS","CISD","RJB","MB","Zone proximity","Retest","Confirmation"],"zone":zone}
+            "conditions":["Sweep","MSS","CISD","RJB","AOI","Zone proximity","Retest","Confirmation"],"zone":zone}
 
 
 def _m5_bars():
