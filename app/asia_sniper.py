@@ -185,7 +185,10 @@ def handle_command(command, chat_id, background_tasks):
         core.send(chat_id, status_text())
     elif command == "/asia_backtest":
         background_tasks.add_task(run_backtest, chat_id)
-        core.send(chat_id, "🧪 بدأ باك تست ASIA SNIPER التقريبي بشكل مستقل لـ M5 وM30.")
+        core.send(chat_id, "🧪 بدأ باك تست ASIA SNIPER التقريبي لـ M30 ثم M5.")
+    elif command == "/asia_backtest_m5":
+        background_tasks.add_task(run_backtest_m5, chat_id)
+        core.send(chat_id, "🧪 بدأ اختبار ASIA SNIPER M5 فقط. لن يتم تشغيل اختبار M30.")
     else:
         return False
     return True
@@ -241,6 +244,16 @@ def _report(trades,tf,n):
       f"Net: {net:+.2f}$ | PF: {(gp/gl if gl else (99 if gp else 0)):.2f} | Max DD: {dd:.2f}$\n"
       "دخول افتتاح الشمعة التالية؛ SL ثابت 10$؛ الأهداف مستويات swing سابقة؛ حد أقصى 24 شمعة؛ "
       "أولوية SL إذا لمس الوقف والهدف في الشمعة نفسها. لا تشمل النتائج السبريد/العمولة/الانزلاق.")
+
+
+def run_backtest_m5(chat_id):
+    """Run only the ASIA SNIPER M5 historical backtest; never fetch or report M30."""
+    try:
+        from app import structural_live as st
+        m5 = st._fetch_m5_backtest_bars(2026)
+        core.send(chat_id, _report(_simulate(m5, "M5"), "M5", len(m5)))
+    except Exception as e:
+        core.send(chat_id, f"❌ ASIA M5 backtest failed: {str(e)[:180]}")
 
 
 def run_backtest(chat_id):
