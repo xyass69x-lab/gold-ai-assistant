@@ -60,44 +60,95 @@ def _targets(bars, side, entry):
     return vals[:3]
 
 
-def _detect(bars):
-    if len(bars) < 35:
-        return None
-    i = len(bars)-1
-    b = bars[i]
-    prior = bars[i-22:i-2]
-    hi = max(x["high"] for x in prior)
-    lo = min(x["low"] for x in prior)
-    side = None
-    # Sweep and reclaim followed by a simple MSS proxy within the last 8 bars.
-    if b["low"] < lo and b["close"] > lo:
-        swing = max(x["high"] for x in bars[i-8:i])
-        if b["close"] > swing:
-            side = "BUY"
-    if b["high"] > hi and b["close"] < hi:
-        swing = min(x["low"] for x in bars[i-8:i])
-        if b["close"] < swing:
-            side = "SELL"
-    if not side:
-        # Alternate approximate pattern: sweep in recent bars, then MSS now.
-        for j in range(max(22, i-8), i):
-            window = bars[j-22:j-2]
-            if len(window) < 20:
-                continue
-            ph, pl = max(x["high"] for x in window), min(x["low"] for x in window)
-            if side is None and bars[j]["low"] < pl and bars[j]["close"] > pl and b["close"] > max(x["high"] for x in bars[j:i]):
-                side = "BUY"
-            elif side is None and bars[j]["high"] > ph and bars[j]["close"] < ph and b["close"] < min(x["low"] for x in bars[j:i]):
-                side = "SELL"
-    if not side:
-        return None
-    entry = b["close"]
-    tps = _targets(bars[:-1], side, entry)
-    if not tps:
-        return None
-    return {"side": side, "entry": entry,
-            "stop": entry-SL if side == "BUY" else entry+SL,
-            "targets": tps, "ts": b["timestamp"]}
+def _tf_params(tf):
+    return {"M5":{"sweep_lookback":18,"retest_expiry":8,"near_atr":0.35,"displacement":1.15,"wick_body":1.5},
+            "M30":{"sweep_lookback":14,"retest_expiry":6,"near_atr":0.30,"displacement":1.10,"wick_body":1.4}}[tf]
+
+
+def _atr(bars,end,period=14):
+    vals=[]
+    for k in range(max(1,end-period+1),end+1):
+        b,pr=bars[k],bars[k-1]
+        vals.append(max(b["high"]-b["low"],abs(b["high"]-pr["close"]),abs(b["low"]-pr["close"])))
+    return sum(vals)/len(vals) if vals else 0.0
+
+
+def _pivot_high(bars,i):
+    return i>=2 and i+2<len(bars) and all(bars[i]["high"]>bars[j]["high"] for j in (i-2,i-1,i+1,i+2))
+
+
+def _pivot_low(bars,i):
+    return i>=2 and i+2<len(bars) and all(bars[i]["low"]<bars[j]["low"] for j in (i-2,i-1,i+1,i+2))
+
+
+def _confirmed_pivots(bars,end):
+    hs=[]; ls=[]
+    for i in range(2,end-1):
+        if i+2<=end:
+            if _pivot_high(bars,i): hs.append((i,bars[i]["high"]))
+            if _pivot_low(bars,i): ls.append((i,bars[i]["low"]))
+    return hs,ls
+
+
+def _detect(bars,tf="M30"):
+    """All conditions required: sweep, MSS, CISD, RJB, MB proximity and retest."""
+    if len(bars)<45: return None
+    p=_tf_params(tf); last=len(bars)-1; sweep=None
+    for j in range(max(5,last-p["sweep_lookback"]),last-5):
+        hs,ls=_confirmed_pivots(bars,j-2)
+        ph=next((v for ix,v in reversed(hs) if ix>=j-24),None)
+        pl=next((v for ix,v in reversed(ls) if ix>=j-24),None)
+        b=bars[j]
+        if pl is not None and b["low"]<pl and b["close"]>pl: sweep=("BUY",j)
+        if ph is not None and b["high"]>ph and b["close"]<ph: sweep=("SELL",j)
+    if sweep is None: return None
+    side,sj=sweep
+    hs,ls=_confirmed_pivots(bars,last-1)
+    pivots=[(ix,v) for ix,v in (hs if side=="BUY" else ls) if sj<ix<last-1]
+    if not pivots: return None
+    level=pivots[-1][1]; mss_i=None
+    for k in range(sj+1,last):
+        b=bars[k]; crossed=b["close"]>level if side=="BUY" else b["close"]<level
+        directional=b["close"]>b["open"] if side=="BUY" else b["close"]<b["open"]
+        if crossed and directional and b["high"]-b["low"]>=p["displacement"]*max(_atr(bars,k),1e-9):
+            mss_i=k; break
+    if mss_i is None: return None
+    opposing=[k for k in range(max(0,sj-5),sj+1) if
+              (bars[k]["close"]<bars[k]["open"] if side=="BUY" else bars[k]["close"]>bars[k]["open"])]
+    if not opposing: return None
+    cisd_open=bars[opposing[0]]["open"]
+    cisd_i=next((k for k in range(mss_i,last) if
+                 (bars[k]["close"]>cisd_open if side=="BUY" else bars[k]["close"]<cisd_open)),None)
+    if cisd_i is None: return None
+    rb=bars[sj]; body=max(abs(rb["close"]-rb["open"]),1e-9)
+    wick=min(rb["open"],rb["close"])-rb["low"] if side=="BUY" else rb["high"]-max(rb["open"],rb["close"])
+    if wick<p["wick_body"]*body: return None
+    rjb=(min(rb["open"],rb["close"]),rb["low"]) if side=="BUY" else (rb["high"],max(rb["open"],rb["close"]))
+    mb=None
+    for q in range(max(5,sj-12),sj):
+        w=bars[max(0,q-4):q]
+        if not w: continue
+        failed=bars[q]["low"]>min(x["low"] for x in w) if side=="BUY" else bars[q]["high"]<max(x["high"] for x in w)
+        opposite=bars[q]["close"]<bars[q]["open"] if side=="BUY" else bars[q]["close"]>bars[q]["open"]
+        if failed and opposite:
+            mb=(min(bars[q]["open"],bars[q]["close"]),max(bars[q]["open"],bars[q]["close"]))
+    if mb is None: return None
+    atr=max(_atr(bars,last-1),1e-9); rm=sum(rjb)/2; mm=sum(mb)/2
+    if abs(rm-mm)>p["near_atr"]*atr: return None
+    zone=(max(rjb[0],mb[0]),min(rjb[1],mb[1]))
+    if zone[0]>zone[1]:
+        mid=(rm+mm)/2; half=p["near_atr"]*atr/2; zone=(mid-half,mid+half)
+    start=max(cisd_i,mss_i,sj)+1; retest_i=None
+    for k in range(start,last):
+        b=bars[k]; touched=b["low"]<=zone[1] and b["high"]>=zone[0]
+        confirmed=(b["close"]>b["open"] and b["close"]>zone[1] if side=="BUY" else b["close"]<b["open"] and b["close"]<zone[0])
+        if touched and confirmed and k-start<=p["retest_expiry"]: retest_i=k
+    if retest_i is None or last!=retest_i+1: return None
+    b=bars[last]; entry=b["close"]; targets=_targets(bars[:-1],side,entry)
+    if not targets: return None
+    return {"side":side,"entry":entry,"stop":entry-SL if side=="BUY" else entry+SL,
+            "targets":targets,"ts":b["timestamp"],"confidence":90,
+            "conditions":["Sweep","MSS","CISD","RJB","MB","Zone proximity","Retest","Confirmation"],"zone":zone}
 
 
 def _m5_bars():
@@ -156,10 +207,10 @@ async def _live_loop():
             if _ENABLED:
                 from app import structural_live as st
                 m30,_ = st._fetch_live_bars()
-                s30 = _detect(m30)
+                s30 = _detect(m30, 'M30')
                 if s30: _store_and_alert("M30",s30)
                 m5 = _m5_bars()
-                s5 = _detect(m5)
+                s5 = _detect(m5, 'M5')
                 if s5: _store_and_alert("M5",s5)
         except Exception as e:
             print(f"ASIA SNIPER live check: {type(e).__name__}: {e}", flush=True)
@@ -199,7 +250,7 @@ def _simulate(bars, tf):
     next_i=0
     for i in range(34,len(bars)-1):
         if i<next_i: continue
-        sig=_detect(bars[:i+1])
+        sig=_detect(bars[:i+1], tf)
         if not sig: continue
         side=sig["side"]; entry=bars[i+1]["open"]
         stop=entry-SL if side=="BUY" else entry+SL
