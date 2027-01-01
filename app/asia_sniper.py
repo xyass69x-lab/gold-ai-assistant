@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from app import math_flow as core
 
-NAME = "ASIA SNIPER Experimental (قواعد تقريبية)"
+NAME = "ASIA FLOW — MSS + CISD + Accumulation + FVG"
 SL = 10.0
 _ENABLED = False
 _LAST = {"M5": None, "M30": None}
@@ -91,61 +91,89 @@ def _confirmed_pivots(bars,end):
 
 
 def _detect(bars,tf="M30"):
-    """All conditions required: sweep, MSS, CISD, RJB, AOI proximity and retest."""
-    if len(bars)<45: return None
-    p=_tf_params(tf); last=len(bars)-1; sweep=None
-    for j in range(max(5,last-p["sweep_lookback"]),last-5):
-        hs,ls=_confirmed_pivots(bars,j-2)
-        ph=next((v for ix,v in reversed(hs) if ix>=j-24),None)
-        pl=next((v for ix,v in reversed(ls) if ix>=j-24),None)
-        b=bars[j]
-        if pl is not None and b["low"]<pl and b["close"]>pl: sweep=("BUY",j)
-        if ph is not None and b["high"]>ph and b["close"]<ph: sweep=("SELL",j)
-    if sweep is None: return None
-    side,sj=sweep
-    hs,ls=_confirmed_pivots(bars,last-1)
-    pivots=[(ix,v) for ix,v in (hs if side=="BUY" else ls) if sj<ix<last-1]
-    if not pivots: return None
-    level=pivots[-1][1]; mss_i=None
-    for k in range(sj+1,last):
-        b=bars[k]; crossed=b["close"]>level if side=="BUY" else b["close"]<level
-        directional=b["close"]>b["open"] if side=="BUY" else b["close"]<b["open"]
-        if crossed and directional and b["high"]-b["low"]>=p["displacement"]*max(_atr(bars,k),1e-9):
-            mss_i=k; break
-    if mss_i is None: return None
-    opposing=[k for k in range(max(0,sj-5),sj+1) if
-              (bars[k]["close"]<bars[k]["open"] if side=="BUY" else bars[k]["close"]>bars[k]["open"])]
-    if not opposing: return None
-    cisd_open=bars[opposing[0]]["open"]
-    cisd_i=next((k for k in range(mss_i,last) if
-                 (bars[k]["close"]>cisd_open if side=="BUY" else bars[k]["close"]<cisd_open)),None)
-    if cisd_i is None: return None
-    rb=bars[sj]; body=max(abs(rb["close"]-rb["open"]),1e-9)
-    wick=min(rb["open"],rb["close"])-rb["low"] if side=="BUY" else rb["high"]-max(rb["open"],rb["close"])
-    if wick<p["wick_body"]*body: return None
-    rjb=(min(rb["open"],rb["close"]),rb["low"]) if side=="BUY" else (rb["high"],max(rb["open"],rb["close"]))
-    # AOI: last opposing candle before the displacement candle that confirms MSS.
-    # Use the full candle range as the supply/demand area.
-    opposing_before_mss=[q for q in range(sj+1,mss_i) if
-        (bars[q]["close"]<bars[q]["open"] if side=="BUY" else bars[q]["close"]>bars[q]["open"])]
-    if not opposing_before_mss: return None
-    aq=opposing_before_mss[-1]
-    aoi=(bars[aq]["low"],bars[aq]["high"])
-    atr=max(_atr(bars,last-1),1e-9); rm=sum(rjb)/2; am=sum(aoi)/2
-    if abs(rm-am)>p["near_atr"]*atr: return None
-    zone=aoi
-    start=max(cisd_i,mss_i,sj)+1; retest_i=None
-    for k in range(start,last):
-        b=bars[k]; touched=b["low"]<=zone[1] and b["high"]>=zone[0]
-        confirmed=(b["close"]>b["open"] and b["close"]>zone[1] if side=="BUY" else b["close"]<b["open"] and b["close"]<zone[0])
-        if touched and confirmed and k-start<=p["retest_expiry"]: retest_i=k
-    if retest_i is None or last!=retest_i+1: return None
-    b=bars[last]; entry=b["close"]; targets=_targets(bars[:-1],side,entry)
-    if not targets: return None
-    return {"side":side,"entry":entry,"stop":entry-SL if side=="BUY" else entry+SL,
-            "targets":targets,"ts":b["timestamp"],"confidence":90,
-            "conditions":["Sweep","MSS","CISD","RJB","AOI","Zone proximity","Retest","Confirmation"],"zone":zone}
-
+    """ASIA FLOW: Accumulation -> MSS -> CISD -> FVG -> first-touch entry."""
+    if len(bars) < 40:
+        return None
+    last = len(bars) - 1
+    # Find the most recent compact sideways range before a directional break.
+    # Accumulation is automatic: 8-20 completed candles with bounded total range.
+    candidates = []
+    for width in range(8, 21):
+        a = last - width - 2
+        z = last - 2
+        if a < 20:
+            continue
+        sample = bars[a:z]
+        atr = _atr(bars, z - 1)
+        if atr <= 0:
+            continue
+        hi = max(x["high"] for x in sample)
+        lo = min(x["low"] for x in sample)
+        if hi - lo <= 3.0 * atr:
+            candidates.append((width, a, z, hi, lo, atr))
+    if not candidates:
+        return None
+    width, a, z, range_hi, range_lo, av = min(candidates, key=lambda x: x[0])
+    # Market structure shift: a decisive close beyond the accumulation boundary.
+    mss_i = z
+    mss = bars[mss_i]
+    if mss["close"] > range_hi and mss["close"] > mss["open"]:
+        side = "BUY"
+    elif mss["close"] < range_lo and mss["close"] < mss["open"]:
+        side = "SELL"
+    else:
+        return None
+    if mss["high"] - mss["low"] < 0.8 * av:
+        return None
+    # CISD: displacement closes through the open of the latest opposing candle
+    # formed during accumulation.
+    opposing = [bars[k] for k in range(a, z)
+                if (bars[k]["close"] < bars[k]["open"] if side == "BUY"
+                    else bars[k]["close"] > bars[k]["open"])]
+    if not opposing:
+        return None
+    cisd_level = opposing[-1]["open"]
+    if not (mss["close"] > cisd_level if side == "BUY" else mss["close"] < cisd_level):
+        return None
+    # Three-candle FVG created by the MSS/displacement leg.
+    if mss_i < 2:
+        return None
+    left, right = bars[mss_i - 2], mss
+    if side == "BUY":
+        if left["high"] >= right["low"]:
+            return None
+        zone = (left["high"], right["low"])
+    else:
+        if left["low"] <= right["high"]:
+            return None
+        zone = (right["high"], left["low"])
+    # Entry is triggered on the first subsequent touch of the FVG, not after
+    # another confirmation candle. Use the first tradable price inside the gap.
+    touch_i = None
+    entry = None
+    for k in range(mss_i + 1, last + 1):
+        b = bars[k]
+        if b["low"] <= zone[1] and b["high"] >= zone[0]:
+            touch_i = k
+            if side == "BUY":
+                entry = min(max(b["open"], zone[0]), zone[1])
+            else:
+                entry = max(min(b["open"], zone[1]), zone[0])
+            break
+    if touch_i != last or entry is None:
+        return None
+    # Nearest confirmed opposing swing beyond entry: BUY -> resistance, SELL -> support.
+    levels = _targets(bars[:touch_i], side, entry)
+    if not levels:
+        return None
+    target = levels[0]
+    if (side == "BUY" and target <= entry) or (side == "SELL" and target >= entry):
+        return None
+    return {"side": side, "entry": float(entry),
+            "stop": float(entry - SL if side == "BUY" else entry + SL),
+            "targets": [float(target)], "ts": bars[touch_i]["timestamp"],
+            "confidence": 0, "conditions": ["Accumulation", "MSS", "CISD", "FVG", "First touch"],
+            "zone": zone}
 
 def _m5_bars():
     if not core.TWELVE_KEY:
@@ -217,25 +245,25 @@ def status_text():
     _init_db()
     with closing(core.db()) as c:
         n = c.execute("SELECT COUNT(*) FROM asia_trades").fetchone()[0]
-    return f"{NAME}\nالحالة: {'مفعّلة' if _ENABLED else 'متوقفة'}\nالإشارات المحفوظة: {n}\nSL ثابت 10$؛ الأهداف من مستويات الدعم/المقاومة السابقة."
+    return f"{NAME}\nالحالة: {'مفعّلة' if _ENABLED else 'متوقفة'}\nالإشارات المحفوظة: {n}\nSL ثابت 10$؛ الهدف أقرب مقاومة للشراء أو أقرب دعم للبيع؛ SL ثابت 10$."
 
 
 def handle_command(command, chat_id, background_tasks):
     _init_db()
-    if command == "/asia_on":
+    if command in ("/flow_on", "/asia_on"):
         _set_enabled(True)
-        core.send(chat_id, "✅ تم تفعيل مراقبة ASIA SNIPER Experimental على M5 وM30.")
-    elif command == "/asia_off":
+        core.send(chat_id, "✅ تم تفعيل ASIA FLOW — MSS + CISD + Accumulation + FVG على M5 وM30.")
+    elif command in ("/flow_off", "/asia_off"):
         _set_enabled(False)
         core.send(chat_id, "⏸️ تم إيقاف إشارات ASIA SNIPER. الاستراتيجية الأصلية لم تتغير.")
-    elif command == "/asia_status":
+    elif command in ("/flow_status", "/asia_status"):
         core.send(chat_id, status_text())
-    elif command == "/asia_backtest":
+    elif command in ("/flow_backtest", "/asia_backtest"):
         background_tasks.add_task(run_backtest, chat_id)
-        core.send(chat_id, "🧪 بدأ باك تست ASIA SNIPER التقريبي لـ M30 ثم M5.")
-    elif command == "/asia_backtest_m5":
+        core.send(chat_id, "🧪 بدأ باك تست ASIA FLOW لـ M30 ثم M5.")
+    elif command in ("/flow_backtest_m5", "/asia_backtest_m5"):
         background_tasks.add_task(run_backtest_m5, chat_id)
-        core.send(chat_id, "🧪 بدأ اختبار ASIA SNIPER M5 فقط. لن يتم تشغيل اختبار M30.")
+        core.send(chat_id, "🧪 بدأ اختبار ASIA FLOW M5 فقط. لن يتم تشغيل اختبار M30.")
     else:
         return False
     return True
@@ -248,7 +276,7 @@ def _simulate(bars, tf):
         if i<next_i: continue
         sig=_detect(bars[:i+1], tf)
         if not sig: continue
-        side=sig["side"]; entry=bars[i+1]["open"]
+        side=sig["side"]; entry=sig["entry"]
         stop=entry-SL if side=="BUY" else entry+SL
         targets=sig["targets"]
         hit=[False]*len(targets)
@@ -285,11 +313,11 @@ def _report(trades,tf,n):
     eq=peak=dd=0.0
     for x in trades:
         eq+=x["pnl"]; peak=max(peak,eq); dd=max(dd,peak-eq)
-    return (f"🧪 ASIA SNIPER Experimental — {tf}\nالشموع: {n} | الصفقات: {len(trades)}\n"
+    return (f"🧪 ASIA FLOW — {tf}\nالشموع: {n} | الصفقات: {len(trades)}\n"
       f"BUY: {sum(x['side']=='BUY' for x in trades)} | SELL: {sum(x['side']=='SELL' for x in trades)}\n"
       f"TP1: {sum(bool(x['hit'] and x['hit'][0]) for x in trades)} | SL: {sum(x['reason']=='SL' for x in trades)}\n"
       f"Net: {net:+.2f}$ | PF: {(gp/gl if gl else (99 if gp else 0)):.2f} | Max DD: {dd:.2f}$\n"
-      "دخول افتتاح الشمعة التالية؛ SL ثابت 10$؛ الأهداف مستويات swing سابقة؛ حد أقصى 24 شمعة؛ "
+      "دخول عند أول لمس FVG؛ SL ثابت 10$؛ الهدف أقرب مقاومة للشراء أو دعم للبيع؛ "
       "أولوية SL إذا لمس الوقف والهدف في الشمعة نفسها. لا تشمل النتائج السبريد/العمولة/الانزلاق.")
 
 
